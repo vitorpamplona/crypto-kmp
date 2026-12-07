@@ -73,6 +73,8 @@ anything else) can hash, MAC and encrypt without pulling in a Nostr library.
   `./gradlew :crypto:checkKotlinAbi :crypto:jvmTest :crypto:testAndroidHostTest :crypto:linuxX64Test :crypto:jsNodeTest :crypto:wasmJsNodeTest :crypto:compileAppleMainKotlinMetadata :benchmark:jvmTest :benchmark:jsNodeTest`
   (the pre-push hook runs these; `./gradlew installGitHook` installs it). CI also runs the JS and
   Wasm tests in headless Chrome (`:crypto:jsTest :crypto:wasmJsTest`).
+- Compiler warnings are errors in every compilation (`warningsAsErrors`, on by default and
+  forced on by the pre-push hook); pass `-PwarningsAsErrors=false` to turn it off while iterating.
 - The web targets use no DOM: `kotlin.js.stdlib.dom.api.included=false` keeps
   `kotlin-dom-api-compat` out of the JS dependencies, and Wasm interop is `js("…")`, not
   `kotlinx-browser`. Kotlin/JS is slow on the Curve25519 tests (minutes, not seconds), hence
