@@ -61,12 +61,18 @@ internal actual fun fillSecureRandom(output: ByteArray) {
                 continue
             }
             when (val error = errno) {
-                EINTR -> continue
+                EINTR -> {
+                    continue
+                }
+
                 ENOSYS, EPERM -> {
                     getrandomUnavailable = true
                     return readUrandom(pinned, filled, output.size)
                 }
-                else -> throw IllegalStateException("getrandom failed with errno $error")
+
+                else -> {
+                    throw IllegalStateException("getrandom failed with errno $error")
+                }
             }
         }
     }
