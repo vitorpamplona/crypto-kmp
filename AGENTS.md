@@ -15,7 +15,10 @@ anything else) can hash, MAC and encrypt without pulling in a Nostr library.
   `Sha256Midstate`, the JVM `Sha256Pool`), `digest` (`DigestInstance`, RIPEMD-160, Keccak), `mac`
   (`MacInstance`, HMAC), `kdf` (`Hkdf`), `aes` (`AESGCM`, `AESCBC`), `chacha` (ChaCha20,
   Poly1305, ChaCha20-Poly1305, XChaCha20-Poly1305), `curve25519` (X25519, Ed25519), `ec` (P-256
-  ECDH: `P256`, over `P256Field` and `P256Point`, room for P-384 and ECDSA later), `random`
+  ECDH: `P256`, over `P256Field` and `P256Point`, room for P-384 and ECDSA later), `sha3`
+  (SHA3-256/512, SHAKE128/256 over an unrolled Keccak-f[1600]; `digest`'s `KeccakDigest` is the
+  original-padding Bouncy Castle port), `mlkem` (`MlKem768`), `mldsa` (`MlDsa44`), `xwing`
+  (`XWing`), `hpke` (`Hpke`, RFC 9180 base mode), `random`
   (`RandomInstance`, `SecureRandom`), plus `SymmetricCipher` and `equalsConstantTime` at the root.
 - Source sets: `jvmAndroid` (JCA, shared by JVM and Android); `nonJvmMain` (`AESGCM` over the
   platform's `gcmKey`, SHA-512 for Ed25519 and `SecureRandom` every other target uses) above
@@ -32,7 +35,8 @@ anything else) can hash, MAC and encrypt without pulling in a Nostr library.
   same-bytes test. It needs a physical device for numbers; CI dry-runs it on an emulator.
 - `scripts/wycheproof/generate.py` — turns Wycheproof's JSON into `commonTest` data; never edit
   the generated `Wycheproof*.kt` by hand. `scripts/cavp/generate_ecdh.py` does the same for NIST
-  CAVP's P-256 CDH vectors (`CavpP256Vectors.kt`).
+  CAVP's P-256 CDH vectors (`CavpP256Vectors.kt`), and `scripts/pq/generate.py` for the ML-KEM,
+  ML-DSA, X-Wing and HPKE vectors (`pqvectors/`).
 
 ## Rules
 

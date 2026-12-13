@@ -1,0 +1,237 @@
+/*
+ * Copyright (c) 2025 Vitor Pamplona
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of
+ * this software and associated documentation files (the "Software"), to deal in
+ * the Software without restriction, including without limitation the rights to use,
+ * copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the
+ * Software, and to permit persons to whom the Software is furnished to do so,
+ * subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+ * FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+ * COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN
+ * AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+ * WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ */
+package com.vitorpamplona.crypto.mldsa
+
+import com.vitorpamplona.crypto.hexToByteArray
+import com.vitorpamplona.crypto.pqvectors.ACVP_MLDSA44_KEYGEN
+import com.vitorpamplona.crypto.pqvectors.ACVP_MLDSA44_SIGGEN
+import com.vitorpamplona.crypto.pqvectors.ACVP_MLDSA44_SIGVER
+import com.vitorpamplona.crypto.pqvectors.WYCHEPROOF_MLDSA44_NOSEED_KEYS
+import com.vitorpamplona.crypto.pqvectors.WYCHEPROOF_MLDSA44_SIGN_NOSEED
+import com.vitorpamplona.crypto.pqvectors.WYCHEPROOF_MLDSA44_SIGN_SEED
+import com.vitorpamplona.crypto.pqvectors.WYCHEPROOF_MLDSA44_VERIFY
+import com.vitorpamplona.crypto.pqvectors.WYCHEPROOF_MLDSA44_VERIFY_KEYS
+import com.vitorpamplona.crypto.sha2.sha256
+import com.vitorpamplona.crypto.toHexKey
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import kotlin.test.fail
+
+/**
+ * ML-DSA-44 (FIPS 204, pure) against NIST's ACVP vectors (key generation, deterministic and
+ * hedged signing through the external, internal and external-mu interfaces, verification)
+ * and Project Wycheproof's (boundary conditions, invalid hint encodings, infinity-norm
+ * violations, malformed keys and wrong lengths).
+ */
+class MlDsa44Test {
+    private fun matches(
+        expected: String,
+        bytes: ByteArray,
+    ): Boolean = if (expected.startsWith("#")) expected.substring(1) == sha256(bytes).toHexKey() else expected == bytes.toHexKey()
+
+    private fun messagePrime(
+        message: ByteArray,
+        context: ByteArray,
+    ) = byteArrayOf(0, context.size.toByte()) + context + message
+
+    @Test
+    fun acvpKeyGen() {
+        for (row in ACVP_MLDSA44_KEYGEN) {
+            val (tc, seed, pk, sk) = row.split("|")
+            val pair = MlDsa44.keyPairFromSeed(seed.hexToByteArray())
+            assertTrue(matches(pk, pair.publicKey), "keyGen $tc pk")
+            assertTrue(matches(sk, pair.privateKey), "keyGen $tc sk")
+        }
+    }
+
+    @Test
+    fun acvpSigGen() {
+        for (row in ACVP_MLDSA44_SIGGEN) {
+            val p = row.split("|")
+            val (tc, kind, skHex, messageHex) = p
+            val sk = skHex.hexToByteArray()
+            val message = messageHex.hexToByteArray()
+            val context = p[4].hexToByteArray()
+            val rnd = p[5].hexToByteArray()
+            val signature =
+                when (kind) {
+                    "ext" -> MlDsa44.signInternal(sk, messagePrime(message, context), rnd)
+                    "int" -> MlDsa44.signInternal(sk, message, rnd)
+                    "mu" -> MlDsa44.signMu(sk, message, rnd)
+                    else -> fail("unknown interface $kind")
+                }
+            assertTrue(matches(p[6], signature), "sigGen $tc ($kind)")
+            if (kind == "ext" && rnd.all { it.toInt() == 0 }) {
+                assertContentEquals(signature, MlDsa44.sign(sk, message, context, deterministic = true), "sigGen $tc public API")
+            }
+        }
+    }
+
+    @Test
+    fun acvpSigVer() {
+        for (row in ACVP_MLDSA44_SIGVER) {
+            val p = row.split("|")
+            val (tc, kind, passed, pkHex) = p
+            val pk = pkHex.hexToByteArray()
+            val message = p[4].hexToByteArray()
+            val signature = p[6].hexToByteArray()
+            val ok =
+                when (kind) {
+                    "ext" -> MlDsa44.verify(pk, message, signature, p[5].hexToByteArray())
+                    "int" -> MlDsa44.verifyInternal(pk, message, signature)
+                    "mu" -> MlDsa44.verifyMu(pk, message, signature)
+                    else -> fail("unknown interface $kind")
+                }
+            assertEquals(passed == "true", ok, "sigVer $tc ($kind)")
+        }
+    }
+
+    /** One Wycheproof signing row against [keyPair] (null when the key itself was rejected). */
+    private fun checkSign(
+        p: List<String>,
+        keyPair: () -> Pair<ByteArray, ByteArray>,
+    ) {
+        val (tc, result, flags) = p
+        val msg = p[4]
+        val mu = p[5]
+        val ctx = p[6].hexToByteArray()
+        val expected = p[7]
+        val signature =
+            try {
+                val (sk, _) = keyPair()
+                if (msg.isEmpty() && mu.isNotEmpty()) {
+                    MlDsa44.signMu(sk, mu.hexToByteArray(), ByteArray(32))
+                } else {
+                    MlDsa44.sign(sk, msg.hexToByteArray(), ctx, deterministic = true)
+                }
+            } catch (e: IllegalArgumentException) {
+                null
+            }
+        when {
+            result != "valid" -> {
+                assertEquals(null, signature, "tc $tc ($flags) must be rejected")
+            }
+
+            "Randomized" in flags -> {
+                // The expected signature was hedged; it must verify, and so must ours.
+                val pk = keyPair().second
+                assertTrue(MlDsa44.verify(pk, msg.hexToByteArray(), expected.hexToByteArray(), ctx), "tc $tc expected verifies")
+                assertTrue(signature != null && MlDsa44.verify(pk, msg.hexToByteArray(), signature, ctx), "tc $tc ours verifies")
+            }
+
+            else -> {
+                assertTrue(signature != null && matches(expected, signature), "tc $tc ($flags)")
+            }
+        }
+    }
+
+    @Test
+    fun wycheproofSignFromSeed() {
+        for (row in WYCHEPROOF_MLDSA44_SIGN_SEED) {
+            val p = row.split("|")
+            checkSign(p) { MlDsa44.keyPairFromSeed(p[3].hexToByteArray()).let { it.privateKey to it.publicKey } }
+        }
+    }
+
+    @Test
+    fun wycheproofSignFromExpandedKey() {
+        for (row in WYCHEPROOF_MLDSA44_SIGN_NOSEED) {
+            val p = row.split("|")
+            val (sk, pk) = WYCHEPROOF_MLDSA44_NOSEED_KEYS[p[3].toInt()].split("|")
+            checkSign(p) { sk.hexToByteArray() to pk.hexToByteArray() }
+        }
+    }
+
+    @Test
+    fun wycheproofVerify() {
+        for (row in WYCHEPROOF_MLDSA44_VERIFY) {
+            val p = row.split("|")
+            val (tc, result, flags, index) = p
+            val pk = WYCHEPROOF_MLDSA44_VERIFY_KEYS[index.toInt()].hexToByteArray()
+            val msg = p[4]
+            val mu = p[5]
+            val sig = p[7].hexToByteArray()
+            val ok =
+                if (msg.isEmpty() && mu.isNotEmpty()) {
+                    MlDsa44.verifyMu(pk, mu.hexToByteArray(), sig)
+                } else {
+                    MlDsa44.verify(pk, msg.hexToByteArray(), sig, p[6].hexToByteArray())
+                }
+            assertEquals(result == "valid", ok, "tc $tc ($flags)")
+        }
+    }
+
+    @Test
+    fun hedgedRoundTripAndTampering() {
+        val pair = MlDsa44.generateKeyPair()
+        val message = "marmot".encodeToByteArray()
+        val context = "ctx".encodeToByteArray()
+        val first = MlDsa44.sign(pair.privateKey, message, context)
+        val second = MlDsa44.sign(pair.privateKey, message, context)
+        assertFalse(first.contentEquals(second), "hedged signatures differ")
+        assertTrue(MlDsa44.verify(pair.publicKey, message, first, context))
+        assertTrue(MlDsa44.verify(pair.publicKey, message, second, context))
+        assertFalse(MlDsa44.verify(pair.publicKey, message, first), "another context")
+        assertFalse(MlDsa44.verify(pair.publicKey, "marmoT".encodeToByteArray(), first, context))
+        val flipped = first.copyOf().also { it[100] = (it[100].toInt() xor 4).toByte() }
+        assertFalse(MlDsa44.verify(pair.publicKey, message, flipped, context))
+        assertFailsWith<IllegalArgumentException> { MlDsa44.sign(pair.privateKey, message, ByteArray(256)) }
+        assertFalse(MlDsa44.verify(pair.publicKey, message, first, ByteArray(256)))
+        assertFailsWith<IllegalArgumentException> { MlDsa44.keyPairFromSeed(ByteArray(31)) }
+    }
+
+    /** FIPS 204 Algorithm 36 (Decompose) for gamma2 = (q - 1) / 88, written from the definition. */
+    private fun decompose(r: Int): Pair<Int, Int> {
+        val q = MlDsaPoly.Q
+        val alpha = 2 * ((q - 1) / 88)
+        var r0 = r % alpha
+        if (r0 > alpha / 2) r0 -= alpha
+        return if (r - r0 == q - 1) 0 to r0 - 1 else (r - r0) / alpha to r0
+    }
+
+    @Test
+    fun decomposeAndHintsMatchTheDefinition() {
+        val n = MlDsaPoly.N
+        val gamma2 = (MlDsaPoly.Q - 1) / 88
+        val a = IntArray(n)
+        val a1 = IntArray(n)
+        val a0 = IntArray(n)
+        val h = IntArray(n)
+        // Every 7th value of Z_q plus the edges of every decomposition interval.
+        val values = (0 until MlDsaPoly.Q step 7).toMutableList()
+        for (k in 0..44) for (d in -2..2) (k * 2 * gamma2 + d).takeIf { it in 0 until MlDsaPoly.Q }?.let { values.add(it) }
+        values.add(MlDsaPoly.Q - 1)
+        for (chunk in values.chunked(n)) {
+            for (i in 0 until n) a[i] = chunk[i % chunk.size]
+            MlDsaPoly.decompose88(a1, a0, a)
+            for (i in 0 until n) assertEquals(decompose(a[i]), a1[i] to a0[i], "Decompose(${a[i]})")
+            MlDsaPoly.makeHint88(h, a0, a1)
+            for (i in 0 until n) {
+                val expected = a0[i] > gamma2 || a0[i] < -gamma2 || (a0[i] == -gamma2 && a1[i] != 0)
+                assertEquals(if (expected) 1 else 0, h[i], "MakeHint(${a0[i]}, ${a1[i]})")
+            }
+        }
+    }
+}
