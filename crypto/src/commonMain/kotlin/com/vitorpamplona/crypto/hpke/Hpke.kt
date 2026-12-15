@@ -24,6 +24,7 @@ import com.vitorpamplona.crypto.aes.AESGCM
 import com.vitorpamplona.crypto.chacha.ChaCha20Poly1305
 import com.vitorpamplona.crypto.curve25519.X25519
 import com.vitorpamplona.crypto.kdf.Hkdf
+import com.vitorpamplona.crypto.sha3.shake256
 import com.vitorpamplona.crypto.xwing.XWing
 
 /** An HPKE KEM (RFC 9180 §7.1): its identifier and sizes. */
@@ -96,16 +97,29 @@ public class Hpke(
         }
 
     /**
-     * DeriveKeyPair(ikm) for DHKEM(X25519) (RFC 9180 §7.1.3): (private key, public key). X-Wing's
-     * private key is itself a 32-byte seed; this KEM does not define DeriveKeyPair here.
+     * DeriveKeyPair(ikm): (private key, public key). For DHKEM(X25519) it is RFC 9180 §7.1.3. For
+     * X-Wing it is draft-ietf-hpke-pq's: the 32-byte private seed is
+     * `SHAKE256.LabeledDerive(ikm, "DeriveKeyPair", "", 32)` under the KEM's suite id, that is
+     * `SHAKE256(ikm || "HPKE-v1" || "KEM" || I2OSP(kem_id, 2) || I2OSP(13, 2) || "DeriveKeyPair" || I2OSP(32, 2), 32)`,
+     * and the public key is the one X-Wing expands from that seed.
      */
-    public fun deriveKeyPair(ikm: ByteArray): Pair<ByteArray, ByteArray> {
-        require(kem == HpkeKem.DHKEM_X25519_HKDF_SHA256) { "DeriveKeyPair is only implemented for DHKEM(X25519)" }
-        val dkpPrk = labeledExtract(kemSuiteId, ByteArray(0), "dkp_prk", ikm, HKDF_SHA256_KEM)
-        val sk = labeledExpand(kemSuiteId, dkpPrk, "sk", ByteArray(0), 32, HKDF_SHA256_KEM)
-        dkpPrk.fill(0)
-        return sk to X25519.publicFromPrivate(sk)
-    }
+    public fun deriveKeyPair(ikm: ByteArray): Pair<ByteArray, ByteArray> =
+        when (kem) {
+            HpkeKem.DHKEM_X25519_HKDF_SHA256 -> {
+                val dkpPrk = labeledExtract(kemSuiteId, ByteArray(0), "dkp_prk", ikm, HKDF_SHA256_KEM)
+                val sk = labeledExpand(kemSuiteId, dkpPrk, "sk", ByteArray(0), 32, HKDF_SHA256_KEM)
+                dkpPrk.fill(0)
+                sk to X25519.publicFromPrivate(sk)
+            }
+
+            HpkeKem.XWING -> {
+                val label = "DeriveKeyPair".encodeToByteArray()
+                val labeled = ikm + VERSION + kemSuiteId + i2osp(label.size, 2) + label + i2osp(XWing.PRIVATE_KEY_SIZE, 2)
+                val sk = shake256(labeled, XWing.PRIVATE_KEY_SIZE)
+                labeled.fill(0)
+                sk to XWing.publicKey(sk)
+            }
+        }
 
     /** The public key of [privateKey]. */
     public fun publicKey(privateKey: ByteArray): ByteArray =

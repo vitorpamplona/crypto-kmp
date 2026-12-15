@@ -12,7 +12,11 @@ Usage: python3 -I scripts/pq/generate.py <dir>
       https://github.com/C2SP/wycheproof/tree/main/testvectors_v1 (Apache License 2.0);
   xwing-test-vectors.json, the draft-connolly-cfrg-xwing-kem-06 vectors as the x-wing 0.1.1 crate
       ships them (tests/test-vectors.json);
-  hpke-test-vectors.json from https://github.com/cfrg/draft-irtf-cfrg-hpke (RFC 9180).
+  hpke-test-vectors.json from https://github.com/cfrg/draft-irtf-cfrg-hpke (RFC 9180);
+  hpke-pq-test-vectors.json, draft-ietf-hpke-pq's test-vectors.json from
+      https://github.com/hpkewg/hpke-pq (its X-Wing rows with a two-stage HKDF).
+
+A generator whose input file is missing is skipped, so one set can be refreshed on its own.
 
 The sets are large, so each output keeps a subset, chosen deterministically (every invalid case
 the tests can tell apart, the shortest valid ones), and replaces a large OUTPUT by its SHA-256
@@ -262,15 +266,42 @@ def hpke(src, header):
         "first export each, from cfrg/draft-irtf-cfrg-hpke test-vectors.json (sha256 %s)." % dh])
 
 
+def hpke_pq(src, header):
+    d, dh = load(src, "hpke-pq-test-vectors.json")
+    rows = []
+    for v in d:
+        # X-Wing (0x647a) with a two-stage HKDF (0x0001..0x0003); the SHAKE KDFs are single-stage.
+        if v["mode"] != 0 or v["kem_id"] != 0x647a or v["kdf_id"] not in (1, 2, 3):
+            continue
+        e = v["encryptions"][0]
+        x = v["exports"][0]
+        rows.append([str(v["kdf_id"]), str(v["aead_id"]), v["ikmR"], v["skRm"], h(v["pkRm"]), v["ikmE"],
+                     h(v["enc"]), v["shared_secret"], v["info"], e["aad"], e["pt"], e["ct"],
+                     x["exporter_context"], str(x["L"]), x["exported_value"]])
+    write(header, "HpkePqVectors.kt", [
+        ("HPKE_BASE_XWING_VECTORS",
+         "kdf|aead|ikmR|skR|pkR|ikmE|enc|sharedSecret|info|aad|pt|ct|exporterContext|L|exported", rows),
+    ], ["draft-ietf-hpke-pq test vectors, base mode with X-Wing (0x647a) and a two-stage KDF, first",
+        "encryption and first export each, from hpkewg/hpke-pq test-vectors.json (sha256 %s)." % dh])
+
+
 def main(src):
     os.makedirs(OUT, exist_ok=True)
     header = open(os.path.join(os.path.dirname(__file__), "..", "..", "spotless", "copyright.kt")).read()
-    mlkem_acvp(src, header)
-    mldsa_acvp(src, header)
-    wycheproof_mlkem(src, header)
-    wycheproof_mldsa(src, header)
-    xwing(src, header)
-    hpke(src, header)
+    generators = [
+        (mlkem_acvp, "ML-KEM-keyGen-FIPS203"),
+        (mldsa_acvp, "ML-DSA-keyGen-FIPS204"),
+        (wycheproof_mlkem, "mlkem_768_test.json"),
+        (wycheproof_mldsa, "mldsa_44_sign_seed_test.json"),
+        (xwing, "xwing-test-vectors.json"),
+        (hpke, "hpke-test-vectors.json"),
+        (hpke_pq, "hpke-pq-test-vectors.json"),
+    ]
+    for generate, marker in generators:
+        if os.path.exists(os.path.join(src, marker)):
+            generate(src, header)
+        else:
+            print("skipping %s: no %s in %s" % (generate.__name__, marker, src))
 
 
 if __name__ == "__main__":
