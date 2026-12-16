@@ -66,6 +66,22 @@ jobs:
       - name: Build (gradle)
         run: ./gradlew assemble
 
+      # The emulator jobs below need the device-test and benchmark APKs' dependencies too. Building
+      # those APKs here resolves them (and fails a broken Android test in minutes, before an
+      # emulator boots), so the cache saved next holds everything the later jobs read.
+      - name: Build the Android test APKs
+        run: ./gradlew :crypto:packageAndroidDeviceTest :benchmark-android:packageReleaseAndroidTest
+
+      # The one download from Maven Central for the whole run: the Gradle module cache, keyed on the
+      # files that decide the dependencies, so it is saved again only when one of them changes. The
+      # jobs below restore this exact cache instead of downloading the same files three more times;
+      # setup-gradle alone restores main's cache, which misses whenever a PR changes a dependency.
+      - name: Save the dependencies for the other jobs
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: gradle-deps-${{ hashFiles('gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'gradle.properties', '**/*.gradle.kts') }}
+
   # commonTest (Wycheproof included) on ART, through Android's own providers (AndroidOpenSSL),
   # which the host tests' desktop JVM doesn't have; API 26 is minSdk, before Android had
   # ChaCha20-Poly1305. The benchmarks run once each (dry run), with their same-bytes test:
@@ -90,6 +106,14 @@ jobs:
           java-version: 21
 
       - uses: gradle/actions/setup-gradle@v6
+
+      # The dependencies the build job downloaded (see "Save the dependencies"), so this job does not
+      # contact Maven Central for them.
+      - name: Restore the build job's dependencies
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: gradle-deps-${{ hashFiles('gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'gradle.properties', '**/*.gradle.kts') }}
 
       - name: Enable KVM
         run: |
@@ -127,6 +151,14 @@ jobs:
           java-version: 21
 
       - uses: gradle/actions/setup-gradle@v6
+
+      # The dependencies the build job downloaded (see "Save the dependencies"), so this job does not
+      # contact Maven Central for them.
+      - name: Restore the build job's dependencies
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: gradle-deps-${{ hashFiles('gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'gradle.properties', '**/*.gradle.kts') }}
 
       - name: Cached Konan
         uses: actions/cache@v6
