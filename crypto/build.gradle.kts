@@ -1,5 +1,6 @@
 import com.vanniktech.maven.publish.KotlinMultiplatform
 import com.vanniktech.maven.publish.SourcesJar
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation
@@ -233,5 +234,70 @@ mavenPublishing {
             url = "https://github.com/vitorpamplona/crypto-kmp"
             connection = "https://github.com/vitorpamplona/crypto-kmp.git"
         }
+    }
+}
+
+// The full official vector sets for SHA-3, ML-KEM, ML-DSA, X-Wing, HPKE and HKDF (ACVP, CAVP,
+// Wycheproof, CCTV, XKCP, the drafts' and RFC 9180's): about 100 MB, which
+// `python3 -I scripts/pq/fetch.py <dir>` downloads at pinned commits and checks against
+// scripts/pq/vectors.sha256. They run in their own task, so jvmTest, the pre-push hook and CI never
+// need the corpus; commonTest keeps a subset of each set for every platform.
+//
+//   ./gradlew :crypto:fullVectorsTest -PpqVectorsDir=<dir>     (or PQ_VECTORS_DIR=<dir>)
+//   add -PpqVectorsLong=true for the million-test accumulated ML-KEM run
+//
+// Without a corpus the task fails: it never skips. The per-set counts land in
+// build/reports/fullVectorsTest/summary.txt.
+val fullVectorsTests = "com.vitorpamplona.crypto.fullvectors.*"
+
+tasks.named<Test>("jvmTest") {
+    filter { excludeTestsMatching(fullVectorsTests) }
+}
+
+val pqVectorsDir =
+    rootDir.let { root ->
+        // A local, not a script property, so the configuration cache can store the lambda.
+        providers
+            .gradleProperty("pqVectorsDir")
+            .orElse(providers.environmentVariable("PQ_VECTORS_DIR"))
+            .map { path -> File(path).let { if (it.isAbsolute) it else File(root, path) }.absolutePath }
+    }
+val pqVectorsLong = providers.gradleProperty("pqVectorsLong").orElse("false")
+val pqVectorsReport = layout.buildDirectory.file("reports/fullVectorsTest/summary.txt")
+
+tasks.register<Test>("fullVectorsTest") {
+    group = "verification"
+    description = "Runs every official SHA-3, ML-KEM, ML-DSA, X-Wing, HPKE and HKDF vector from -PpqVectorsDir (see scripts/pq/fetch.py)."
+    // jvmTest's compiled classes and classpath, without depending on (running) jvmTest itself.
+    val jvmTest = tasks.named<Test>("jvmTest").get()
+    testClassesDirs = jvmTest.testClassesDirs
+    classpath = jvmTest.classpath
+    useJUnit()
+    filter { includeTestsMatching(fullVectorsTests) }
+    maxHeapSize = "2g"
+    inputs.property("pqVectorsDir", pqVectorsDir.orElse(""))
+    inputs.property("pqVectorsLong", pqVectorsLong)
+    outputs.upToDateWhen { false }
+    val dir = pqVectorsDir.orElse("")
+    val long = pqVectorsLong
+    val report = pqVectorsReport
+    jvmArgumentProviders +=
+        CommandLineArgumentProvider {
+            listOf(
+                "-DpqVectorsDir=${dir.get()}",
+                "-DpqVectorsLong=${long.get()}",
+                "-DpqVectorsReport=${report.get().asFile.absolutePath}",
+            )
+        }
+    testLogging {
+        showStandardStreams = true
+        events("passed", "failed")
+        exceptionFormat = TestExceptionFormat.FULL
+    }
+    doFirst {
+        if (dir.get().isEmpty() || !File(dir.get()).isDirectory) {
+            throw GradleException("fullVectorsTest needs the vector corpus ('${dir.get()}'): python3 -I scripts/pq/fetch.py <dir>, then -PpqVectorsDir=<dir>")
+        }
+        report.get().asFile.let { if (it.exists() && !it.delete()) throw GradleException("could not delete $it") }
     }
 }
