@@ -26,3 +26,7 @@ internal actual inline fun mul64(
     a: Long,
     b: Long,
 ): Long = a * b
+
+// One sign-extending machine instruction, which takes the same time for every value.
+@Suppress("NOTHING_TO_INLINE")
+internal actual inline fun widen(x: Int): Long = x.toLong()

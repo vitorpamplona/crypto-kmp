@@ -77,6 +77,11 @@ commit it. Version 2.1.1 is on Nostr only; Maven Central has up to 2.1.0 and eve
 | ChaCha20-Poly1305, XChaCha20-Poly1305 | `chacha` | JCA where it is native or vectorised, else Kotlin | Kotlin | Kotlin | Kotlin |
 | X25519, Ed25519 | `curve25519` | Kotlin (Ed25519 hashes with JCA) | Kotlin | Kotlin | Kotlin |
 | P-256 (secp256r1) ECDH (`P256`) | `ec` | Kotlin | Kotlin | Kotlin | Kotlin |
+| SHA3-256, SHA3-512, SHAKE128, SHAKE256 (FIPS 202; `Shake` for incremental use) | `sha3` | Kotlin | Kotlin | Kotlin | Kotlin |
+| ML-KEM-768 (FIPS 203, `MlKem768`) | `mlkem` | Kotlin, constant-time | Kotlin, constant-time | Kotlin, constant-time | Kotlin, constant-time |
+| ML-DSA-44 (FIPS 204, pure, hedged or deterministic, `MlDsa44`) | `mldsa` | Kotlin, constant-time | Kotlin, constant-time | Kotlin, constant-time | Kotlin, constant-time |
+| X-Wing (draft-connolly-cfrg-xwing-kem-06, `XWing`) | `xwing` | Kotlin | Kotlin | Kotlin | Kotlin |
+| HPKE base mode (RFC 9180; DHKEM(X25519) or X-Wing, HKDF-SHA256/384/512, AES-GCM, ChaCha20-Poly1305, export-only) | `hpke` | on the above | on the above | on the above | on the above |
 | Secure random (`RandomInstance`) | `random` | `java.security.SecureRandom` | `SecRandomCopyBytes` | `getrandom(2)` | `crypto.getRandomValues` |
 
 Packages are under `com.vitorpamplona.crypto`.
@@ -185,6 +190,15 @@ targets run all of it in Node.js and in headless Chrome.
 P-256 ECDH runs NIST CAVP's 25 KAS ECC CDH primitive vectors, RFC 5903 §8.1 and Wycheproof's
 355 `ecdh_secp256r1_ecpoint` vectors, every invalid-curve and badly encoded point among them
 rejected, and the JVM checks it against JCA's ECDH on random keys.
+ML-KEM-768 and ML-DSA-44 run a subset of NIST's ACVP vectors (key generation, deterministic
+encapsulation, decapsulation with implicit rejection, both key checks; key generation, signing
+through the external, internal and external-mu interfaces, deterministic and hedged, and
+verification) and of Wycheproof's `mlkem_768_*` and `mldsa_44_*` sets (modulus overflows,
+malleable ciphertexts, invalid hint encodings, infinity-norm violations, malformed keys);
+`scripts/pq/generate.py` picks the subset and replaces large expected outputs by their SHA-256.
+X-Wing runs the vectors of draft-connolly-cfrg-xwing-kem-06, HPKE the RFC 9180 base-mode
+DHKEM(X25519) vectors for every KDF and AEAD pair, and SHA-3 the FIPS 202 examples. The
+compression and decomposition helpers are checked against the FIPS formulas across `Z_q`.
 Each primitive also has negative tests (tampered tags, bad padding, wrong sizes, low-order and
 non-canonical points), and JVM tests compare AES, ChaCha20-Poly1305, X25519, Ed25519, SHA and
 HMAC with JCA on random inputs.
@@ -225,6 +239,11 @@ MIT, see [LICENSE](LICENSE). Ported code keeps its attribution in the source:
 - `GeneralDigest`, `RIPEMD160Digest`, `KeccakDigest` and `Digest` are ports of Bouncy Castle's,
   Copyright (c) 2000-2024 The Legion of the Bouncy Castle Inc., MIT.
 - Poly1305 follows Andrew Moon's poly1305-donna-32 (public domain / MIT).
+- ML-KEM and ML-DSA follow the pq-crystals Kyber and Dilithium reference implementations
+  (public domain / CC0).
+- The test vectors in `crypto/src/commonTest/.../pqvectors/` are NIST ACVP's (a work of the US
+  government), Project Wycheproof's (Apache License 2.0), draft-connolly-cfrg-xwing-kem-06's and
+  RFC 9180's.
 - The test vectors in `crypto/src/commonTest/.../wycheproof/` are Project Wycheproof's,
   Copyright Google LLC, Apache License 2.0 (its `LICENSE` is next to them).
 - The Curve25519 field and point arithmetic follow TweetNaCl and ref10 (both public domain).

@@ -88,6 +88,20 @@ public object X25519 {
     }
 
     /**
+     * X25519(k, u) without [dh]'s all-zero check, for constructions that hash the shared
+     * secret together with both public values and so accept a low-order [publicKey] (X-Wing,
+     * draft-connolly-cfrg-xwing-kem §5.3). Same constant-time ladder as [dh].
+     */
+    internal fun dhUnchecked(
+        privateKey: ByteArray,
+        publicKey: ByteArray,
+    ): ByteArray {
+        require(privateKey.size == KEY_LENGTH) { "Private key must be 32 bytes" }
+        require(publicKey.size == KEY_LENGTH) { "Public key must be 32 bytes" }
+        return scalarmult(privateKey, publicKey)
+    }
+
+    /**
      * Derive the public key from a private key.
      *
      * This is X25519(k, 9), computed on the Edwards form of the curve with

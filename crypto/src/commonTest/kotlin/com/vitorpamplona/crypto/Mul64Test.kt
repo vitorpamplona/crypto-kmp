@@ -25,7 +25,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.fail
 
-/** [mul64] is `*` and [toUnsignedLong] is a masked `toLong`: on JS both are rebuilt from pieces. */
+/** [mul64] is `*`, [widen] is `toLong` and [toUnsignedLong] a masked `toLong`: on JS all are rebuilt from pieces. */
 class Mul64Test {
     @Test
     fun knownProducts() {
@@ -56,6 +56,18 @@ class Mul64Test {
             assertProduct(a, b)
             // Limb-sized operands, as the field and Poly1305 multiply them.
             assertProduct(random.nextLong(-(1L shl 31), 1L shl 31), random.nextLong(-(1L shl 31), 1L shl 31))
+        }
+    }
+
+    @Test
+    fun widenSignExtends() {
+        for (x in listOf(0, 1, -1, 2, -2, 0x7FFFFFFF, Int.MIN_VALUE, Int.MIN_VALUE + 1, 8380417, -8380417, 0x55555555, -0x55555556)) {
+            assertEquals(x.toLong(), widen(x), "widen($x)")
+        }
+        val random = Random(17)
+        repeat(1000) {
+            val x = random.nextInt()
+            assertEquals(x.toLong(), widen(x), "widen($x)")
         }
     }
 

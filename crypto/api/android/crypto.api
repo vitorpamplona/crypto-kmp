@@ -195,6 +195,72 @@ public final class com/vitorpamplona/crypto/ec/P256KeyPair {
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class com/vitorpamplona/crypto/hpke/Hpke {
+	public fun <init> (Lcom/vitorpamplona/crypto/hpke/HpkeKem;Lcom/vitorpamplona/crypto/hpke/HpkeKdf;Lcom/vitorpamplona/crypto/hpke/HpkeAead;)V
+	public final fun deriveKeyPair ([B)Lkotlin/Pair;
+	public final fun generateKeyPair ()Lkotlin/Pair;
+	public final fun getAead ()Lcom/vitorpamplona/crypto/hpke/HpkeAead;
+	public final fun getKdf ()Lcom/vitorpamplona/crypto/hpke/HpkeKdf;
+	public final fun getKem ()Lcom/vitorpamplona/crypto/hpke/HpkeKem;
+	public final fun open ([B[B[B[B[B)[B
+	public final fun openOrNull ([B[B[B[B[B)[B
+	public final fun publicKey ([B)[B
+	public final fun seal ([B[B[B[B)Lcom/vitorpamplona/crypto/hpke/HpkeSealed;
+	public final fun setupReceiver ([B[B[B)Lcom/vitorpamplona/crypto/hpke/HpkeContext;
+	public final fun setupSender ([B[B)Lkotlin/Pair;
+	public final fun setupSender ([B[B[B)Lkotlin/Pair;
+}
+
+public final class com/vitorpamplona/crypto/hpke/HpkeAead : java/lang/Enum {
+	public static final field AES_128_GCM Lcom/vitorpamplona/crypto/hpke/HpkeAead;
+	public static final field AES_256_GCM Lcom/vitorpamplona/crypto/hpke/HpkeAead;
+	public static final field CHACHA20_POLY1305 Lcom/vitorpamplona/crypto/hpke/HpkeAead;
+	public static final field EXPORT_ONLY Lcom/vitorpamplona/crypto/hpke/HpkeAead;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun getId ()I
+	public final fun getKeySize ()I
+	public final fun getNonceSize ()I
+	public static fun valueOf (Ljava/lang/String;)Lcom/vitorpamplona/crypto/hpke/HpkeAead;
+	public static fun values ()[Lcom/vitorpamplona/crypto/hpke/HpkeAead;
+}
+
+public final class com/vitorpamplona/crypto/hpke/HpkeContext {
+	public final fun export ([BI)[B
+	public final fun open ([B[B)[B
+	public final fun openOrNull ([B[B)[B
+	public final fun seal ([B[B)[B
+}
+
+public final class com/vitorpamplona/crypto/hpke/HpkeKdf : java/lang/Enum {
+	public static final field HKDF_SHA256 Lcom/vitorpamplona/crypto/hpke/HpkeKdf;
+	public static final field HKDF_SHA384 Lcom/vitorpamplona/crypto/hpke/HpkeKdf;
+	public static final field HKDF_SHA512 Lcom/vitorpamplona/crypto/hpke/HpkeKdf;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun getHashSize ()I
+	public final fun getId ()I
+	public static fun valueOf (Ljava/lang/String;)Lcom/vitorpamplona/crypto/hpke/HpkeKdf;
+	public static fun values ()[Lcom/vitorpamplona/crypto/hpke/HpkeKdf;
+}
+
+public final class com/vitorpamplona/crypto/hpke/HpkeKem : java/lang/Enum {
+	public static final field DHKEM_X25519_HKDF_SHA256 Lcom/vitorpamplona/crypto/hpke/HpkeKem;
+	public static final field XWING Lcom/vitorpamplona/crypto/hpke/HpkeKem;
+	public final fun getEncSize ()I
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun getId ()I
+	public final fun getPrivateKeySize ()I
+	public final fun getPublicKeySize ()I
+	public final fun getSecretSize ()I
+	public static fun valueOf (Ljava/lang/String;)Lcom/vitorpamplona/crypto/hpke/HpkeKem;
+	public static fun values ()[Lcom/vitorpamplona/crypto/hpke/HpkeKem;
+}
+
+public final class com/vitorpamplona/crypto/hpke/HpkeSealed {
+	public fun <init> ([B[B)V
+	public final fun getCiphertext ()[B
+	public final fun getEnc ()[B
+}
+
 public final class com/vitorpamplona/crypto/kdf/Hkdf {
 	public fun <init> ()V
 	public fun <init> (Ljava/lang/String;)V
@@ -216,6 +282,61 @@ public final class com/vitorpamplona/crypto/mac/MacInstance {
 	public final fun init ([BLjava/lang/String;)V
 	public final fun update (B)V
 	public final fun update ([B)V
+}
+
+public final class com/vitorpamplona/crypto/mldsa/MlDsa44 {
+	public static final field INSTANCE Lcom/vitorpamplona/crypto/mldsa/MlDsa44;
+	public static final field MAX_CONTEXT_SIZE I
+	public static final field PRIVATE_KEY_SIZE I
+	public static final field PUBLIC_KEY_SIZE I
+	public static final field SEED_SIZE I
+	public static final field SIGNATURE_SIZE I
+	public final fun generateKeyPair ()Lcom/vitorpamplona/crypto/mldsa/MlDsaKeyPair;
+	public final fun keyPairFromSeed ([B)Lcom/vitorpamplona/crypto/mldsa/MlDsaKeyPair;
+	public final fun sign ([B[B[BZ)[B
+	public static synthetic fun sign$default (Lcom/vitorpamplona/crypto/mldsa/MlDsa44;[B[B[BZILjava/lang/Object;)[B
+	public final fun verify ([B[B[B[B)Z
+	public static synthetic fun verify$default (Lcom/vitorpamplona/crypto/mldsa/MlDsa44;[B[B[B[BILjava/lang/Object;)Z
+}
+
+public final class com/vitorpamplona/crypto/mldsa/MlDsaKeyPair {
+	public fun <init> ([B[B[B)V
+	public final fun getPrivateKey ()[B
+	public final fun getPublicKey ()[B
+	public final fun getSeed ()[B
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/vitorpamplona/crypto/mlkem/MlKem768 {
+	public static final field CIPHERTEXT_SIZE I
+	public static final field DECAPSULATION_KEY_SIZE I
+	public static final field ENCAPSULATION_KEY_SIZE I
+	public static final field ENCAPSULATION_RANDOMNESS_SIZE I
+	public static final field INSTANCE Lcom/vitorpamplona/crypto/mlkem/MlKem768;
+	public static final field SEED_SIZE I
+	public static final field SHARED_SECRET_SIZE I
+	public final fun decapsulate ([B[B)[B
+	public final fun encapsulate ([B)Lcom/vitorpamplona/crypto/mlkem/MlKemEncapsulation;
+	public final fun encapsulate ([B[B)Lcom/vitorpamplona/crypto/mlkem/MlKemEncapsulation;
+	public final fun generateKeyPair ()Lcom/vitorpamplona/crypto/mlkem/MlKemKeyPair;
+	public final fun isValidDecapsulationKey ([B)Z
+	public final fun isValidEncapsulationKey ([B)Z
+	public final fun keyPairFromSeed ([B)Lcom/vitorpamplona/crypto/mlkem/MlKemKeyPair;
+}
+
+public final class com/vitorpamplona/crypto/mlkem/MlKemEncapsulation {
+	public fun <init> ([B[B)V
+	public final fun getCiphertext ()[B
+	public final fun getSharedSecret ()[B
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/vitorpamplona/crypto/mlkem/MlKemKeyPair {
+	public fun <init> ([B[B[B)V
+	public final fun getDecapsulationKey ()[B
+	public final fun getEncapsulationKey ()[B
+	public final fun getSeed ()[B
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class com/vitorpamplona/crypto/random/RandomInstance {
@@ -292,5 +413,58 @@ public final class com/vitorpamplona/crypto/sha2/Sha256_jvmAndroidKt {
 
 public final class com/vitorpamplona/crypto/sha2/Sha384Kt {
 	public static final fun sha384 ([B)[B
+}
+
+public final class com/vitorpamplona/crypto/sha3/Sha3Kt {
+	public static final fun sha3256 ([B)[B
+	public static final fun sha3512 ([B)[B
+	public static final fun shake128 ([BI)[B
+	public static final fun shake256 ([BI)[B
+}
+
+public final class com/vitorpamplona/crypto/sha3/Shake {
+	public static final field Companion Lcom/vitorpamplona/crypto/sha3/Shake$Companion;
+	public final fun reset ()V
+	public final fun squeeze (I)[B
+	public final fun squeeze ([BII)V
+	public static synthetic fun squeeze$default (Lcom/vitorpamplona/crypto/sha3/Shake;[BIIILjava/lang/Object;)V
+	public final fun update (I)Lcom/vitorpamplona/crypto/sha3/Shake;
+	public final fun update ([B)Lcom/vitorpamplona/crypto/sha3/Shake;
+	public final fun update ([BII)Lcom/vitorpamplona/crypto/sha3/Shake;
+}
+
+public final class com/vitorpamplona/crypto/sha3/Shake$Companion {
+	public final fun shake128 ()Lcom/vitorpamplona/crypto/sha3/Shake;
+	public final fun shake256 ()Lcom/vitorpamplona/crypto/sha3/Shake;
+}
+
+public final class com/vitorpamplona/crypto/xwing/XWing {
+	public static final field CIPHERTEXT_SIZE I
+	public static final field ENCAPSULATION_RANDOMNESS_SIZE I
+	public static final field HPKE_KEM_ID I
+	public static final field INSTANCE Lcom/vitorpamplona/crypto/xwing/XWing;
+	public static final field PRIVATE_KEY_SIZE I
+	public static final field PUBLIC_KEY_SIZE I
+	public static final field SHARED_SECRET_SIZE I
+	public final fun decapsulate ([B[B)[B
+	public final fun encapsulate ([B)Lcom/vitorpamplona/crypto/xwing/XWingEncapsulation;
+	public final fun encapsulate ([B[B)Lcom/vitorpamplona/crypto/xwing/XWingEncapsulation;
+	public final fun generateKeyPair ()Lcom/vitorpamplona/crypto/xwing/XWingKeyPair;
+	public final fun isValidPublicKey ([B)Z
+	public final fun publicKey ([B)[B
+}
+
+public final class com/vitorpamplona/crypto/xwing/XWingEncapsulation {
+	public fun <init> ([B[B)V
+	public final fun getCiphertext ()[B
+	public final fun getSharedSecret ()[B
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/vitorpamplona/crypto/xwing/XWingKeyPair {
+	public fun <init> ([B[B)V
+	public final fun getPrivateKey ()[B
+	public final fun getPublicKey ()[B
+	public fun toString ()Ljava/lang/String;
 }
 

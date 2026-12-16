@@ -53,3 +53,10 @@ internal actual fun mul64(
 
     return (hi.toUnsignedLong() shl 32) or lo.toUnsignedLong()
 }
+
+/**
+ * Sign extension without `Int.toLong()`'s test of the sign: the unsigned value, minus 2^32
+ * when the top bit is set. `x ushr 31` is 0 or 1, never negative, so its own widening takes
+ * the same path for every input.
+ */
+internal actual fun widen(x: Int): Long = x.toUnsignedLong() - ((x ushr 31).toLong() shl 32)
