@@ -64,7 +64,7 @@ public object MlKem768 {
         val a: Array<Array<IntArray>>,
     )
 
-    /** ML-KEM.KeyGen_internal, also handing back A. */
+    /** ML-KEM.KeyGen_internal, also handing back A for [decapsulateFreshKey]. */
     internal fun keyGen(seed: ByteArray): KeyGenResult {
         require(seed.size == SEED_SIZE) { "ML-KEM seed must be 64 bytes" }
         val d = seed.copyOfRange(0, 32)
@@ -171,6 +171,22 @@ public object MlKem768 {
         require(isValidDecapsulationKey(decapsulationKey)) { "invalid ML-KEM-768 decapsulation key" }
         val rho = decapsulationKey.copyOfRange(POLYVEC_BYTES + POLYVEC_BYTES, POLYVEC_BYTES + ENCAPSULATION_KEY_SIZE)
         return decapsulateChecked(decapsulationKey, ciphertext, matrix(rho, transposed = true))
+    }
+
+    /**
+     * [decapsulate] for a key [keyGen] just made, with the A it expanded: skips the H(ek) check
+     * (the key is ours) and the matrix expansion. X-Wing decapsulation, which expands its
+     * ML-KEM key from the seed on every call, takes this path.
+     */
+    internal fun decapsulateFreshKey(
+        fresh: KeyGenResult,
+        ciphertext: ByteArray,
+    ): ByteArray {
+        require(ciphertext.size == CIPHERTEXT_SIZE) { "ML-KEM-768 ciphertext must be 1088 bytes" }
+        val a = fresh.a
+        // A^T[i][j] = A[j][i]: the same polynomials, read the other way.
+        val at = Array(K) { i -> Array(K) { j -> a[j][i] } }
+        return decapsulateChecked(fresh.keyPair.decapsulationKey, ciphertext, at)
     }
 
     /** Decaps_internal for a well-formed [dk] and [ciphertext], with A^T of its ek as [at]. */

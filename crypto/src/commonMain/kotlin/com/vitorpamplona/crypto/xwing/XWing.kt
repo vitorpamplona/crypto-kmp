@@ -174,7 +174,9 @@ public object XWing {
         try {
             val ctM = ciphertext.copyOfRange(0, MlKem768.CIPHERTEXT_SIZE)
             val ctX = ciphertext.copyOfRange(MlKem768.CIPHERTEXT_SIZE, CIPHERTEXT_SIZE)
-            ssM = MlKem768.decapsulate(e.mlkem.keyPair.decapsulationKey, ctM)
+            // The ML-KEM key was just made from the seed: its H(ek) check and A are skipped
+            // and reused.
+            ssM = MlKem768.decapsulateFreshKey(e.mlkem, ctM)
             ssX = X25519.dhUnchecked(e.x25519Private, ctX)
             return combiner(ssM, ssX, ctX, e.x25519Public)
         } finally {

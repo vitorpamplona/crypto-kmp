@@ -156,7 +156,7 @@ public object MlDsa44 {
         require(privateKey.size == PRIVATE_KEY_SIZE) { "ML-DSA-44 private key must be 2560 bytes" }
         val rnd = if (deterministic) ByteArray(32) else RandomInstance.bytes(32)
         try {
-            return signInternal(privateKey, messagePrime(message, context), rnd)
+            return signMu(privateKey, mu(privateKey, 64, message, context), rnd)
         } finally {
             rnd.fill(0)
         }
@@ -169,15 +169,29 @@ public object MlDsa44 {
         signature: ByteArray,
         context: ByteArray = ByteArray(0),
     ): Boolean {
-        if (context.size > MAX_CONTEXT_SIZE) return false
-        return verifyInternal(publicKey, messagePrime(message, context), signature)
+        if (context.size > MAX_CONTEXT_SIZE || publicKey.size != PUBLIC_KEY_SIZE) return false
+        val tr = Shake.shake256().update(publicKey).squeeze(64)
+        return verifyMu(publicKey, mu(tr, 0, message, context), signature)
     }
 
-    /** M' = 0 || |ctx| || ctx || M (FIPS 204 Algorithm 2). */
-    private fun messagePrime(
+    /**
+     * mu = H(tr || M', 64) with M' = 0 || |ctx| || ctx || M (FIPS 204 Algorithms 2, 3 and 7),
+     * for the 64-byte tr at [trOffset] of [tr]; absorbed in pieces, so M' is never built.
+     */
+    private fun mu(
+        tr: ByteArray,
+        trOffset: Int,
         message: ByteArray,
         context: ByteArray,
-    ): ByteArray = byteArrayOf(0, context.size.toByte()) + context + message
+    ): ByteArray =
+        Shake
+            .shake256()
+            .update(tr, trOffset, 64)
+            .update(0)
+            .update(context.size)
+            .update(context)
+            .update(message)
+            .squeeze(64)
 
     /** ML-DSA.Sign_internal(sk, M', rnd). */
     internal fun signInternal(
@@ -263,8 +277,8 @@ public object MlDsa44 {
                     MlDsaPoly.reduce(w1[i])
                     MlDsaPoly.invNttToMont(w1[i])
                     MlDsaPoly.caddq(w1[i])
-                    MlDsaPoly.decompose88(w1[i], w0[i], w1[i].copyOf())
-                    MlDsaPoly.packBits(w1Packed, i * W1_BYTES, w1[i], 6)
+                    MlDsaPoly.decompose88(w1[i], w0[i], w1[i])
+                    MlDsaPoly.pack6(w1Packed, i * W1_BYTES, w1[i])
                 }
                 val cTilde =
                     Shake
@@ -363,7 +377,7 @@ public object MlDsa44 {
         val cTilde = signature.copyOfRange(0, CTILDE_BYTES)
         val z = Array(L) { IntArray(N) }
         for (i in 0 until L) {
-            MlDsaPoly.unpackBits(z[i], signature, CTILDE_BYTES + i * Z_BYTES, 18)
+            MlDsaPoly.unpack18(z[i], signature, CTILDE_BYTES + i * Z_BYTES)
             for (j in 0 until N) z[i][j] = GAMMA1 - z[i][j]
         }
         val h = Array(K) { IntArray(N) }
@@ -388,8 +402,8 @@ public object MlDsa44 {
             MlDsaPoly.reduce(w1)
             MlDsaPoly.invNttToMont(w1)
             MlDsaPoly.caddq(w1)
-            MlDsaPoly.useHint88(w1, w1.copyOf(), h[i])
-            MlDsaPoly.packBits(w1Packed, i * W1_BYTES, w1, 6)
+            MlDsaPoly.useHint88(w1, w1, h[i])
+            MlDsaPoly.pack6(w1Packed, i * W1_BYTES, w1)
         }
         val again =
             Shake
@@ -416,7 +430,7 @@ public object MlDsa44 {
                 .update(kappa and 0xFF)
                 .update(kappa ushr 8)
                 .squeeze(buf)
-            MlDsaPoly.unpackBits(y, buf, 0, 18)
+            MlDsaPoly.unpack18(y, buf, 0)
             for (j in 0 until N) y[j] = GAMMA1 - y[j]
         } finally {
             xof.reset()

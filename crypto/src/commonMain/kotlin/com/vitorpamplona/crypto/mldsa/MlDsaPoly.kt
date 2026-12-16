@@ -23,12 +23,14 @@ package com.vitorpamplona.crypto.mldsa
 import com.vitorpamplona.crypto.mul64
 import com.vitorpamplona.crypto.sha3.Shake
 import com.vitorpamplona.crypto.toUnsignedLong
+import com.vitorpamplona.crypto.widen
 
 /*
  * The ring arithmetic of FIPS 204 (ML-DSA), ported from the CRYSTALS-Dilithium reference
  * implementation (github.com/pq-crystals/dilithium, ref/, public domain / CC0). Coefficients
- * are Int; 64-bit products go through [mul64] (a plain multiply off Kotlin/JS) and signed
- * widening through [widen], so the arithmetic takes no branch on a value on any target.
+ * are Int; 64-bit products go through [mul64] and signed widening through [widen] (each a
+ * plain machine operation off Kotlin/JS, a branch-free emulation on it), so the arithmetic
+ * takes no branch on a value on any target.
  * The rejection loops (matrix, secret and challenge sampling, the signing restarts) are FIPS
  * 204's own: what they leak is independent of the key.
  */
@@ -57,9 +59,6 @@ internal object MlDsaPoly {
             }
             z[0] = 0
         }
-
-    /** [x] sign-extended to a Long, with no branch on its sign (Kotlin/JS's toLong() has one). */
-    fun widen(x: Int): Long = x.toUnsignedLong() - ((x ushr 31).toLong() shl 32)
 
     /** a * 2^-32 mod q in (-q, q), for |a| < q * 2^31. */
     fun montgomeryReduce(a: Long): Int {
@@ -133,11 +132,11 @@ internal object MlDsaPoly {
         a: Array<IntArray>,
         b: Array<IntArray>,
     ) {
-        val t = IntArray(N)
         pointwise(c, a[0], b[0])
         for (i in 1 until a.size) {
-            pointwise(t, a[i], b[i])
-            for (j in 0 until N) c[j] += t[j]
+            val ai = a[i]
+            val bi = b[i]
+            for (j in 0 until N) c[j] += mulMont(ai[j], bi[j])
         }
     }
 
@@ -287,22 +286,39 @@ internal object MlDsaPoly {
         }
     }
 
-    /** Decompose for gamma2 = (q - 1) / 88: a = a1 * 2 * gamma2 + a0, a1 in [0, 43]. */
+    /**
+     * Decompose for gamma2 = (q - 1) / 88: a = a1 * 2 * gamma2 + a0, a1 in [0, 43]. Each a[i]
+     * is read before a1[i] and a0[i] are written, so [a1] may be [a] itself.
+     */
     fun decompose88(
         a1: IntArray,
         a0: IntArray,
         a: IntArray,
     ) {
-        val gamma2 = (Q - 1) / 88
         for (i in 0 until N) {
-            var hi = (a[i] + 127) shr 7
-            hi = (hi * 11275 + (1 shl 23)) shr 24
-            hi = hi xor (((43 - hi) shr 31) and hi)
-            var lo = a[i] - hi * 2 * gamma2
-            lo -= (((Q - 1) / 2 - lo) shr 31) and Q
-            a0[i] = lo
+            val x = a[i]
+            val hi = highBits88(x)
+            a0[i] = lowBits88(x, hi)
             a1[i] = hi
         }
+    }
+
+    private const val GAMMA2_88 = (Q - 1) / 88
+
+    /** Decompose's a1 for gamma2 = (q - 1) / 88, for a in [0, q), by multiplication and mask. */
+    private fun highBits88(a: Int): Int {
+        var hi = (a + 127) shr 7
+        hi = (hi * 11275 + (1 shl 23)) shr 24
+        return hi xor (((43 - hi) shr 31) and hi)
+    }
+
+    /** Decompose's a0 given a1 = [hi], centred, by mask. */
+    private fun lowBits88(
+        a: Int,
+        hi: Int,
+    ): Int {
+        val lo = a - hi * 2 * GAMMA2_88
+        return lo - ((((Q - 1) / 2 - lo) shr 31) and Q)
     }
 
     /** MakeHint for gamma2 = (q - 1) / 88, by mask; returns how many hints are set. */
@@ -329,23 +345,24 @@ internal object MlDsaPoly {
     /** 1 when [x] is zero, else 0, without a branch. */
     private fun isZero(x: Int): Int = ((x or -x) ushr 31) xor 1
 
-    /** UseHint for gamma2 = (q - 1) / 88 (verification only: public data). */
+    /**
+     * UseHint for gamma2 = (q - 1) / 88 (verification only: public data). Reads each a[i]
+     * before writing b[i], so [b] may be [a] itself.
+     */
     fun useHint88(
         b: IntArray,
         a: IntArray,
         h: IntArray,
     ) {
-        val a1 = IntArray(N)
-        val a0 = IntArray(N)
-        decompose88(a1, a0, a)
         for (i in 0 until N) {
+            val a1 = highBits88(a[i])
             b[i] =
                 if (h[i] == 0) {
-                    a1[i]
-                } else if (a0[i] > 0) {
-                    if (a1[i] == 43) 0 else a1[i] + 1
+                    a1
+                } else if (lowBits88(a[i], a1) > 0) {
+                    if (a1 == 43) 0 else a1 + 1
                 } else {
-                    if (a1[i] == 0) 43 else a1[i] - 1
+                    if (a1 == 0) 43 else a1 - 1
                 }
         }
     }
@@ -369,6 +386,48 @@ internal object MlDsaPoly {
                 acc = acc ushr 8
                 accBits -= 8
             }
+        }
+    }
+
+    /** [packBits] for 6 bits (w1, whose values are in [0, 43]): four values into every three bytes. */
+    fun pack6(
+        out: ByteArray,
+        off: Int,
+        v: IntArray,
+    ) {
+        for (i in 0 until N / 4) {
+            val o = off + 3 * i
+            val v0 = v[4 * i]
+            val v1 = v[4 * i + 1]
+            val v2 = v[4 * i + 2]
+            val v3 = v[4 * i + 3]
+            out[o] = (v0 or (v1 shl 6)).toByte()
+            out[o + 1] = ((v1 ushr 2) or (v2 shl 4)).toByte()
+            out[o + 2] = ((v2 ushr 4) or (v3 shl 2)).toByte()
+        }
+    }
+
+    /** [unpackBits] for 18 bits (z and the mask y): four values from every nine bytes. */
+    fun unpack18(
+        values: IntArray,
+        input: ByteArray,
+        off: Int,
+    ) {
+        for (i in 0 until N / 4) {
+            val o = off + 9 * i
+            val b0 = input[o].toInt() and 0xFF
+            val b1 = input[o + 1].toInt() and 0xFF
+            val b2 = input[o + 2].toInt() and 0xFF
+            val b3 = input[o + 3].toInt() and 0xFF
+            val b4 = input[o + 4].toInt() and 0xFF
+            val b5 = input[o + 5].toInt() and 0xFF
+            val b6 = input[o + 6].toInt() and 0xFF
+            val b7 = input[o + 7].toInt() and 0xFF
+            val b8 = input[o + 8].toInt() and 0xFF
+            values[4 * i] = (b0 or (b1 shl 8) or (b2 shl 16)) and 0x3FFFF
+            values[4 * i + 1] = ((b2 ushr 2) or (b3 shl 6) or (b4 shl 14)) and 0x3FFFF
+            values[4 * i + 2] = ((b4 ushr 4) or (b5 shl 4) or (b6 shl 12)) and 0x3FFFF
+            values[4 * i + 3] = ((b6 ushr 6) or (b7 shl 2) or (b8 shl 10)) and 0x3FFFF
         }
     }
 

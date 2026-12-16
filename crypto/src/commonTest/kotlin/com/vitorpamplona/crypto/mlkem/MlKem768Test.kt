@@ -178,6 +178,21 @@ class MlKem768Test {
         assertContentEquals(rejected, MlKem768.decapsulate(pair.decapsulationKey, tampered))
     }
 
+    /** The path X-Wing decapsulation takes (A from key generation, no H(ek) recheck) agrees with [MlKem768.decapsulate]. */
+    @Test
+    fun freshKeyDecapsulationMatches() {
+        val seed = ByteArray(64) { (it * 5 + 1).toByte() }
+        val dk = MlKem768.keyPairFromSeed(seed).decapsulationKey
+        val sent = MlKem768.encapsulate(MlKem768.keyPairFromSeed(seed).encapsulationKey, ByteArray(32) { it.toByte() })
+        for (at in listOf(-1, 0, 959, 960, 1087)) {
+            val ct = sent.ciphertext.copyOf().also { if (at >= 0) it[at] = (it[at].toInt() xor 0x40).toByte() }
+            val expected = MlKem768.decapsulate(dk, ct)
+            assertContentEquals(expected, MlKem768.decapsulateFreshKey(MlKem768.keyGen(seed), ct), "changed at $at")
+            assertEquals(at < 0, expected.contentEquals(sent.sharedSecret), "changed at $at")
+        }
+        assertFailsWith<IllegalArgumentException> { MlKem768.decapsulateFreshKey(MlKem768.keyGen(seed), ByteArray(1087)) }
+    }
+
     @Test
     fun sizesAreChecked() {
         assertFailsWith<IllegalArgumentException> { MlKem768.keyPairFromSeed(ByteArray(63)) }

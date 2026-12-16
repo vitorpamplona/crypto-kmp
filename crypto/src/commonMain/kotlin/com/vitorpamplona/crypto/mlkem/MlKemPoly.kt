@@ -139,18 +139,30 @@ internal object MlKemPoly {
         }
     }
 
+    /** r += a * b in the NTT domain, times 2^-16: [baseMulMontgomery] accumulated in place. */
+    private fun baseMulAdd(
+        r: IntArray,
+        a: IntArray,
+        b: IntArray,
+    ) {
+        for (i in 0 until N / 4) {
+            val zeta = ZETAS[64 + i]
+            val o = 4 * i
+            r[o] += fqmul(fqmul(a[o + 1], b[o + 1]), zeta) + fqmul(a[o], b[o])
+            r[o + 1] += fqmul(a[o], b[o + 1]) + fqmul(a[o + 1], b[o])
+            r[o + 2] += fqmul(fqmul(a[o + 3], b[o + 3]), -zeta) + fqmul(a[o + 2], b[o + 2])
+            r[o + 3] += fqmul(a[o + 2], b[o + 3]) + fqmul(a[o + 3], b[o + 2])
+        }
+    }
+
     /** r = sum a[i] * b[i] in the NTT domain, times 2^-16, reduced. */
     fun vecBaseMulAcc(
         r: IntArray,
         a: Array<IntArray>,
         b: Array<IntArray>,
     ) {
-        val t = IntArray(N)
         baseMulMontgomery(r, a[0], b[0])
-        for (i in 1 until a.size) {
-            baseMulMontgomery(t, a[i], b[i])
-            for (j in 0 until N) r[j] += t[j]
-        }
+        for (i in 1 until a.size) baseMulAdd(r, a[i], b[i])
         reduce(r)
     }
 
@@ -252,21 +264,20 @@ internal object MlKemPoly {
         off: Int,
         a: IntArray,
     ) {
-        for (i in 0 until N / 8) {
-            val t = IntArray(8)
-            for (j in 0 until 8) {
-                var d0 = csubToPositive(a[8 * i + j])
-                d0 = d0 shl 4
-                d0 += 1665
-                d0 *= 80635 // wraps mod 2^32; the bits kept below survive the wrap
-                d0 = d0 ushr 28
-                t[j] = d0 and 0xF
-            }
-            out[off + 4 * i] = (t[0] or (t[1] shl 4)).toByte()
-            out[off + 4 * i + 1] = (t[2] or (t[3] shl 4)).toByte()
-            out[off + 4 * i + 2] = (t[4] or (t[5] shl 4)).toByte()
-            out[off + 4 * i + 3] = (t[6] or (t[7] shl 4)).toByte()
+        // Two coefficients per output byte, low nibble first.
+        for (i in 0 until N / 2) {
+            out[off + i] = (compress4(a[2 * i]) or (compress4(a[2 * i + 1]) shl 4)).toByte()
         }
+    }
+
+    /** Compress_4 of one coefficient: ((x << 4) + q/2) / q mod 16, by multiplication. */
+    private fun compress4(x: Int): Int {
+        var d0 = csubToPositive(x)
+        d0 = d0 shl 4
+        d0 += 1665
+        d0 *= 80635 // wraps mod 2^32; the bits kept below survive the wrap
+        d0 = d0 ushr 28
+        return d0 and 0xF
     }
 
     fun decompress4(

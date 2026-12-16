@@ -66,3 +66,14 @@ internal fun Int.toUnsignedLong(): Long = ((this ushr 1).toLong() shl 1) or (thi
 
 /** This [Byte] read as unsigned, as a [Long], without the sign test: see [Int.toUnsignedLong]. */
 internal fun Byte.toUnsignedLong(): Long = (toInt() and 0xFF).toLong()
+
+/**
+ * [x] sign-extended to a [Long] (`x.toLong()`) in time independent of its sign: the signed
+ * widening ML-DSA's Montgomery arithmetic needs on secret coefficients.
+ *
+ * Everywhere but Kotlin/JS this is `toLong()`, one sign-extending machine instruction (JVM
+ * `i2l`, Wasm `i64.extend_i32_s`, a native `movsxd`/`sxtw`). Kotlin/JS's `Int.toLong()` picks
+ * the top half with `value < 0 ? -1 : 0`, which branches on the value, so its actual builds the
+ * same result from [toUnsignedLong] and the sign bit, with no branch.
+ */
+internal expect fun widen(x: Int): Long

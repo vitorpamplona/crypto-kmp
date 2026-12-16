@@ -92,9 +92,26 @@ internal class Keccak(
                 keccakF(state)
                 offset = 0
             }
+            // Whole lanes when aligned, as in absorb: the branch is on the public offset and length.
+            if (offset and 7 == 0 && to - i >= 8 && offset + 8 <= rate) {
+                val lane = state[offset ushr 3]
+                val lo = lane.toInt()
+                val hi = (lane ushr 32).toInt()
+                out[i] = lo.toByte()
+                out[i + 1] = (lo ushr 8).toByte()
+                out[i + 2] = (lo ushr 16).toByte()
+                out[i + 3] = (lo ushr 24).toByte()
+                out[i + 4] = hi.toByte()
+                out[i + 5] = (hi ushr 8).toByte()
+                out[i + 6] = (hi ushr 16).toByte()
+                out[i + 7] = (hi ushr 24).toByte()
+                offset += 8
+                i += 8
+            } else {
                 out[i] = (state[offset ushr 3] ushr ((offset and 7) shl 3)).toByte()
                 offset++
                 i++
+            }
         }
     }
 
