@@ -37,6 +37,10 @@ anything else) can hash, MAC and encrypt without pulling in a Nostr library.
   the generated `Wycheproof*.kt` by hand. `scripts/cavp/generate_ecdh.py` does the same for NIST
   CAVP's P-256 CDH vectors (`CavpP256Vectors.kt`), and `scripts/pq/generate.py` for the ML-KEM,
   ML-DSA, X-Wing and HPKE vectors (`pqvectors/`).
+- `scripts/pq/fetch.py` — downloads the full official corpus (ACVP, CAVP, Wycheproof, CCTV,
+  XKCP, the X-Wing and HPKE drafts) at pinned commits and checks every file against
+  `scripts/pq/vectors.sha256`; `./gradlew :crypto:fullVectorsTest -PpqVectorsDir=<dir>` (JVM,
+  package `fullvectors`, left out of `jvmTest`) runs all of it and fails when `<dir>` is missing.
 
 ## Rules
 

@@ -203,6 +203,22 @@ Each primitive also has negative tests (tampered tags, bad padding, wrong sizes,
 non-canonical points), and JVM tests compare AES, ChaCha20-Poly1305, X25519, Ed25519, SHA and
 HMAC with JCA on random inputs.
 
+The full official sets for SHA-3, SHAKE, ML-KEM-768, ML-DSA-44, X-Wing, HPKE and HKDF are too
+large for `commonTest`, so a separate JVM task runs them from a downloaded corpus: every
+ML-KEM-768 and ML-DSA-44 ACVP group (including the `-tr1` revisions), all their Wycheproof
+cases, NIST CAVP and ACVP SHA-3/SHAKE (Monte Carlo, variable output, large-data tests), the
+Keccak team's KATs, C2SP CCTV (sequence hashes, modulus, strcmp, unlucky sampling, the ML-DSA
+accumulated vectors), Go's accumulated ML-KEM test, the X-Wing draft, RFC 9180 and hpke-pq
+vectors, and Wycheproof's `hpke_x25519_*` and `hkdf_*` files. A group the library does not
+implement is reported as not applicable, with the reason.
+
+```bash
+python3 -I scripts/pq/fetch.py /path/to/pq-vectors      # pinned commits, checked against scripts/pq/vectors.sha256
+./gradlew :crypto:fullVectorsTest -PpqVectorsDir=/path/to/pq-vectors   # or PQ_VECTORS_DIR; -PpqVectorsLong=true adds the 1M-test runs
+```
+
+The summary table lands in `crypto/build/reports/fullVectorsTest/summary.txt`.
+
 ## Performance
 
 [BENCHMARKS.md](BENCHMARKS.md) compares crypto-kmp with JCA and Bouncy Castle on the JVM, and with
