@@ -1,0 +1,197 @@
+/*
+ * Copyright (c) 2025 Vitor Pamplona
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of
+ * this software and associated documentation files (the "Software"), to deal in
+ * the Software without restriction, including without limitation the rights to use,
+ * copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the
+ * Software, and to permit persons to whom the Software is furnished to do so,
+ * subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+ * FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+ * COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN
+ * AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+ * WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ */
+package com.vitorpamplona.crypto.benchmark
+
+import com.vitorpamplona.crypto.mldsa.MlDsa44
+import com.vitorpamplona.crypto.mlkem.MlKem768
+import com.vitorpamplona.crypto.xwing.XWing
+import org.bouncycastle.crypto.kems.MLKEMExtractor
+import org.bouncycastle.crypto.kems.MLKEMGenerator
+import org.bouncycastle.pqc.crypto.xwing.XWingKEMExtractor
+import org.bouncycastle.pqc.crypto.xwing.XWingKEMGenerator
+import org.bouncycastle.pqc.crypto.xwing.XWingPublicKeyParameters
+import java.security.MessageDigest
+import java.security.SecureRandom
+import javax.crypto.KEM
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * The post-quantum benchmarks compare the same work: where an operation is deterministic every
+ * library gives crypto-kmp's bytes, and where it is randomized (encapsulation, hedged signing,
+ * HPKE's seal) each library's output decapsulates, verifies or opens in the others.
+ */
+class PostQuantumJvmTest {
+    private val kmp = CryptoKmp().apply { setup() }
+    private val jca = Jca().apply { setup() }
+    private val bc = BouncyCastle().apply { setup() }
+
+    @Test
+    fun sha3AndShake() {
+        assertContentEquals(kmp.sha3256(), jca.sha3256())
+        assertContentEquals(kmp.sha3256(), bc.sha3256())
+        assertContentEquals(kmp.sha3512(), jca.sha3512())
+        assertContentEquals(kmp.sha3512(), bc.sha3512())
+        assertContentEquals(kmp.shake128(), jca.shake128())
+        assertContentEquals(kmp.shake128(), bc.shake128())
+        assertContentEquals(kmp.shake256(), jca.shake256())
+        assertContentEquals(kmp.shake256(), bc.shake256())
+    }
+
+    @Test
+    fun mlKemKeyGen() {
+        assertContentEquals(kmp.mlKem768KeyGen(), bc.mlKem768KeyGen())
+        // JCA draws d, then z, from its SecureRandom: hand it the seed.
+        if (jca.hasPostQuantum) assertContentEquals(kmp.mlKem768KeyGen(), jca.mlKem768KeyGenFrom(FixedRandom(Inputs.mlKemSeed)))
+    }
+
+    @Test
+    fun mlKemEncapsulation() {
+        val m = ByteArray(32) { (it + 9).toByte() }
+        val kmpE = MlKem768.encapsulate(kmp.mlKem.encapsulationKey, m)
+        val bcE = MLKEMGenerator.internalGenerateEncapsulated(bc.mlKemPublic, m)
+        assertContentEquals(kmpE.ciphertext, bcE.encapsulation)
+        assertContentEquals(kmpE.sharedSecret, bcE.secret)
+
+        // Randomized: each one's ciphertext decapsulates in the others.
+        val fresh = MlKem768.encapsulate(kmp.mlKem.encapsulationKey)
+        assertContentEquals(fresh.sharedSecret, MLKEMExtractor(bc.mlKemPrivate).extractSecret(fresh.ciphertext))
+        val bcFresh = MLKEMGenerator(SecureRandom()).generateEncapsulated(bc.mlKemPublic)
+        assertContentEquals(bcFresh.secret, MlKem768.decapsulate(kmp.mlKem.decapsulationKey, bcFresh.encapsulation))
+        if (jca.hasPostQuantum) {
+            val kem = KEM.getInstance("ML-KEM")
+            assertContentEquals(fresh.sharedSecret, kem.newDecapsulator(jca.mlKemPrivate).decapsulate(fresh.ciphertext).encoded)
+            val jcaFresh = kem.newEncapsulator(jca.mlKemPublic).encapsulate()
+            assertContentEquals(jcaFresh.key().encoded, MlKem768.decapsulate(kmp.mlKem.decapsulationKey, jcaFresh.encapsulation()))
+        }
+        assertContentEquals(kmp.mlKem768Decaps(), MlKem768.decapsulate(kmp.mlKem.decapsulationKey, kmp.mlKemCiphertext))
+    }
+
+    @Test
+    fun mlDsa() {
+        assertContentEquals(kmp.mlDsa44KeyGen(), bc.mlDsa44KeyGen())
+        if (jca.hasPostQuantum) assertContentEquals(kmp.mlDsa44KeyGen(), jca.mlDsa44KeyGenFrom(FixedRandom(Inputs.mlDsaSeed)))
+
+        // Deterministic signing gives the same bytes; Bouncy Castle signs so without a SecureRandom.
+        val deterministic = MlDsa44.sign(kmp.mlDsa.privateKey, Inputs.message1k, deterministic = true)
+        assertContentEquals(deterministic, bc.mlDsa44SignWith(bc.mlDsaPrivate))
+
+        // Hedged: each one's signature verifies in the others.
+        val hedged = kmp.mlDsa44Sign()
+        assertTrue(bc.mlDsa44VerifyOf(hedged))
+        assertTrue(MlDsa44.verify(kmp.mlDsa.publicKey, Inputs.message1k, bc.mlDsa44Sign()))
+        if (jca.hasPostQuantum) {
+            assertTrue(jca.mlDsa44VerifyOf(hedged))
+            assertTrue(MlDsa44.verify(kmp.mlDsa.publicKey, Inputs.message1k, jca.mlDsa44Sign()))
+            assertTrue(jca.mlDsa44Verify())
+        }
+        assertTrue(kmp.mlDsa44Verify())
+        assertTrue(bc.mlDsa44Verify())
+    }
+
+    @Test
+    fun xWing() {
+        assertContentEquals(kmp.xWingKeyGen(), bc.xWingKeyGen())
+        val fresh = XWing.encapsulate(kmp.xWingPublic)
+        assertContentEquals(fresh.sharedSecret, XWingKEMExtractor(bc.xWingPrivate).extractSecret(fresh.ciphertext))
+        val bcFresh = XWingKEMGenerator(SecureRandom()).generateEncapsulated(XWingPublicKeyParameters(kmp.xWingPublic))
+        assertContentEquals(bcFresh.secret, XWing.decapsulate(Inputs.xWingSeed, bcFresh.encapsulation))
+    }
+
+    @Test
+    fun hpke() {
+        // DeriveKeyPair gives the same keys.
+        assertContentEquals(kmp.hpkeXWingDeriveKeyPair(), bc.hpkeXWingDeriveKeyPair())
+        assertContentEquals(kmp.hpkeX25519Keys.second, bc.hpkeX25519.serializePublicKey(bc.hpkeX25519Keys.public))
+
+        // With a fixed ephemeral, SetupBaseS and Seal give the same enc and ciphertext.
+        val ikmE = ByteArray(32) { (it + 11).toByte() }
+        val (kmpEnc, kmpCtx) = kmp.hpkeX25519.setupSender(kmp.hpkeX25519Keys.second, Inputs.hpkeInfo, ikmE)
+        val bcCtx = bc.hpkeX25519.setupBaseS(bc.hpkeX25519Keys.public, Inputs.hpkeInfo, bc.hpkeX25519.deriveKeyPair(ikmE))
+        assertContentEquals(kmpEnc, bcCtx.encapsulation)
+        assertContentEquals(kmpCtx.seal(Inputs.aad, Inputs.hpkeMessage), bcCtx.seal(Inputs.aad, Inputs.hpkeMessage))
+
+        val randomness = ByteArray(64) { (it + 13).toByte() }
+        val (kmpXEnc, kmpXCtx) = kmp.hpkeXWing.setupSender(kmp.hpkeXWingKeys.second, Inputs.hpkeInfo, randomness)
+        val bcXCtx = bc.hpkeXWing.setupBaseS(bc.hpkeXWingKeys.public, Inputs.hpkeInfo, randomness)
+        assertContentEquals(kmpXEnc, bcXCtx.encapsulation)
+        assertContentEquals(kmpXCtx.seal(Inputs.aad, Inputs.hpkeMessage), bcXCtx.seal(Inputs.aad, Inputs.hpkeMessage))
+
+        // Randomized single-shot seal: each one's message opens in the other.
+        for ((kmpHpke, keys, bcHpke, bcKeys) in listOf(
+            Quad(kmp.hpkeXWing, kmp.hpkeXWingKeys, bc.hpkeXWing, bc.hpkeXWingKeys),
+            Quad(kmp.hpkeX25519, kmp.hpkeX25519Keys, bc.hpkeX25519, bc.hpkeX25519Keys),
+        )) {
+            val sealed = kmpHpke.seal(keys.second, Inputs.hpkeInfo, Inputs.aad, Inputs.hpkeMessage)
+            assertContentEquals(Inputs.hpkeMessage, bc.openFull(bcHpke, bcKeys, arrayOf(sealed.ciphertext, sealed.enc)))
+            val bcSealed = bc.sealFull(bcHpke, bcKeys)
+            assertContentEquals(Inputs.hpkeMessage, kmpHpke.open(bcSealed[1], keys.first, Inputs.hpkeInfo, Inputs.aad, bcSealed[0]))
+        }
+        assertContentEquals(Inputs.hpkeMessage, kmp.hpkeXWingOpen())
+        assertContentEquals(Inputs.hpkeMessage, kmp.hpkeX25519Open())
+        assertContentEquals(Inputs.hpkeMessage, bc.hpkeXWingOpen())
+        assertContentEquals(Inputs.hpkeMessage, bc.hpkeX25519Open())
+    }
+
+    /** The values benchmark-native's Rust tests (tests/same_output.rs) pin, from crypto-kmp. */
+    @Test
+    fun fingerprintsForTheNativeBenchmark() {
+        assertEquals("ece028cfd950f66f5ba91e7d3709db0067e75a3d34a155d5a089a2f936cf63dc", hex(kmp.sha3256()))
+        assertEquals("8926450509764dea5a2fc39829490860b7b283fedfb46ab1e27c7c65694ada7e", fingerprint(kmp.sha3512()))
+        assertEquals("f75121733b1865cb2ab414ebd17b01ee3b1e4ed68eeae949f9148d675bd403dc", hex(kmp.shake128()))
+        assertEquals("a97397107ac7907ccb1af1450b2a7c5a218051fa961214e1415b17bc7192fd6b", fingerprint(kmp.shake256()))
+        assertEquals("00add5ea76f7e7b5fdbe9e044b6015d9c6237683ac8b00b058fcd701acb57452", fingerprint(kmp.mlKem768KeyGen()))
+        assertEquals("da4624a59e8ad8b80aba772eaa72f3ecdadc26f7ca02227530807531632d2d64", fingerprint(kmp.mlDsa44KeyGen()))
+        val deterministic = MlDsa44.sign(kmp.mlDsa.privateKey, Inputs.message1k, deterministic = true)
+        assertEquals("79676868835ff4b36e0044a63b5a4c1b9f28a5c60379a4337f256d950bb1d76b", fingerprint(deterministic))
+        assertEquals("43e4638095a318520250e18aa1c5a31494b8e0bbc552e860dd79088014678cd8", fingerprint(kmp.xWingKeyGen()))
+        assertEquals(HPKE_X_WING_PUBLIC, fingerprint(kmp.hpkeXWingDeriveKeyPair()))
+    }
+
+    private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
+
+    private fun fingerprint(bytes: ByteArray) = hex(MessageDigest.getInstance("SHA-256").digest(bytes))
+
+    private companion object {
+        const val HPKE_X_WING_PUBLIC = "adf34d7403bc0aa6421f7d892cc6364639359bab8a58615cf97653d22b6daefd"
+    }
+
+    private data class Quad<A, B, C, D>(
+        val a: A,
+        val b: B,
+        val c: C,
+        val d: D,
+    )
+
+    /** A SecureRandom that hands out [bytes] in order: JCA's key generators take no seed. */
+    private class FixedRandom(
+        private val bytes: ByteArray,
+    ) : SecureRandom() {
+        private var offset = 0
+
+        override fun nextBytes(out: ByteArray) {
+            bytes.copyInto(out, 0, offset, offset + out.size)
+            offset += out.size
+        }
+    }
+}

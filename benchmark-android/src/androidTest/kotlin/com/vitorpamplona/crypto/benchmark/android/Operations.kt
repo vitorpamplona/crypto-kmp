@@ -55,6 +55,43 @@ interface Operations {
     fun ed25519Sign(): ByteArray?
 
     fun ed25519Verify(): Boolean?
+
+    // Post-quantum. A library without the operation keeps the default, null, which skips it.
+    fun sha3256(): ByteArray? = null
+
+    fun sha3512(): ByteArray? = null
+
+    fun shake128(): ByteArray? = null
+
+    fun shake256(): ByteArray? = null
+
+    fun mlKem768KeyGen(): ByteArray? = null
+
+    fun mlKem768Encaps(): ByteArray? = null
+
+    fun mlKem768Decaps(): ByteArray? = null
+
+    fun mlDsa44KeyGen(): ByteArray? = null
+
+    fun mlDsa44Sign(): ByteArray? = null
+
+    fun mlDsa44Verify(): Boolean? = null
+
+    fun xWingKeyGen(): ByteArray? = null
+
+    fun xWingEncaps(): ByteArray? = null
+
+    fun xWingDecaps(): ByteArray? = null
+
+    fun hpkeXWingDeriveKeyPair(): ByteArray? = null
+
+    fun hpkeXWingSeal(): ByteArray? = null
+
+    fun hpkeXWingOpen(): ByteArray? = null
+
+    fun hpkeX25519Seal(): ByteArray? = null
+
+    fun hpkeX25519Open(): ByteArray? = null
 }
 
 /** The same inputs for every library, as in :benchmark. */
@@ -83,6 +120,24 @@ object Inputs {
     // RFC 8032 §7.1, test 1, and its public key.
     val ed25519Seed = hex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
     val ed25519Public = hex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")
+
+    // Post-quantum, as in :benchmark: fixed seeds, and HPKE's 64-byte message under 16 bytes of
+    // info and of AAD.
+    val mlKemSeed = ByteArray(64) { (it + 4).toByte() }
+    val mlDsaSeed = ByteArray(32) { (it + 5).toByte() }
+    val xWingSeed = ByteArray(32) { (it + 6).toByte() }
+    val hpkeIkm = ByteArray(32) { (it + 7).toByte() }
+    val hpkeMessage = ByteArray(64) { (it * 3).toByte() }
+    val hpkeInfo = ByteArray(16) { (0xB0 + it).toByte() }
+
+    // DER prefixes: SubjectPublicKeyInfo before a raw public key, PKCS#8 before a private key's
+    // seed. ML-KEM-768 (2.16.840.1.101.3.4.4.2), ML-DSA-44 (2.16.840.1.101.3.4.3.17), X25519.
+    val ML_KEM_768_X509 = hex("308204b2300b0609608648016503040402038204a100")
+    val ML_KEM_768_PKCS8_SEED = hex("3054020100300b060960864801650304040204428040")
+    val ML_DSA_44_X509 = hex("30820532300b06096086480165030403110382052100")
+    val ML_DSA_44_PKCS8_SEED = hex("3034020100300b060960864801650304031104228020")
+    val X25519_PKCS8 = hex("302e020100300506032b656e04220420")
+    val X25519_X509 = hex("302a300506032b656e032100")
 
     fun hex(s: String): ByteArray = ByteArray(s.length / 2) { s.substring(2 * it, 2 * it + 2).toInt(16).toByte() }
 }

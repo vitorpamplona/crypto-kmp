@@ -38,6 +38,15 @@ class NodeCrypto {
     private var ed25519Public: dynamic = null
     private var ed25519Signature: dynamic = null
 
+    // ML-KEM and ML-DSA arrived in Node 24.7 (OpenSSL 3.5); on an older Node these stay null.
+    val hasPostQuantum: Boolean = jsTypeOf(nodeCrypto.encapsulate) == "function"
+    var mlKemPrivate: dynamic = null
+    var mlKemPublic: dynamic = null
+    private var mlKemCiphertext: dynamic = null
+    var mlDsaPrivate: dynamic = null
+    var mlDsaPublic: dynamic = null
+    private var mlDsaSignature: dynamic = null
+
     @Setup
     fun setup() {
         // diffieHellman's argument: our private key and the peer's public one.
@@ -49,6 +58,15 @@ class NodeCrypto {
         ed25519Private = rawKey("Ed25519", Inputs.ed25519Seed)
         ed25519Public = nodeCrypto.createPublicKey(ed25519Private)
         ed25519Signature = nodeCrypto.sign(null, Inputs.message1k, ed25519Private)
+        if (hasPostQuantum) {
+            // The same keys as crypto-kmp's: its seeds in PKCS#8, which OpenSSL expands.
+            mlKemPrivate = pkcs8(PqDer.ML_KEM_768_PKCS8_SEED + Inputs.mlKemSeed)
+            mlKemPublic = nodeCrypto.createPublicKey(mlKemPrivate)
+            mlKemCiphertext = nodeCrypto.encapsulate(mlKemPublic).ciphertext
+            mlDsaPrivate = pkcs8(PqDer.ML_DSA_44_PKCS8_SEED + Inputs.mlDsaSeed)
+            mlDsaPublic = nodeCrypto.createPublicKey(mlDsaPrivate)
+            mlDsaSignature = nodeCrypto.sign(null, Inputs.message1k, mlDsaPrivate)
+        }
     }
 
     @Benchmark
@@ -93,6 +111,54 @@ class NodeCrypto {
 
     @Benchmark
     fun ed25519Verify(): Boolean = nodeCrypto.verify(null, Inputs.message1k, ed25519Public, ed25519Signature) as Boolean
+
+    @Benchmark
+    fun sha3256(): Any = nodeCrypto.createHash("sha3-256").update(Inputs.message1k).digest()
+
+    @Benchmark
+    fun sha3512(): Any = nodeCrypto.createHash("sha3-512").update(Inputs.message1k).digest()
+
+    @Benchmark
+    fun shake128(): Any = nodeCrypto.createHash("shake128", js("({ outputLength: 32 })")).update(Inputs.message1k).digest()
+
+    @Benchmark
+    fun shake256(): Any = nodeCrypto.createHash("shake256", js("({ outputLength: 64 })")).update(Inputs.message1k).digest()
+
+    // node:crypto takes no seed here: a fresh pair from OpenSSL's DRBG.
+    @Benchmark
+    fun mlKem768KeyGen(): Any = nodeCrypto.generateKeyPairSync("ml-kem-768").publicKey
+
+    /** Key generation from crypto-kmp's seed, for the same-bytes test: the raw encapsulation key. */
+    fun mlKem768KeyGenFromSeed(): Any = rawPublic(nodeCrypto.createPublicKey(pkcs8(PqDer.ML_KEM_768_PKCS8_SEED + Inputs.mlKemSeed)), PqDer.ML_KEM_768_X509.size)
+
+    @Benchmark
+    fun mlKem768Encaps(): Any = nodeCrypto.encapsulate(mlKemPublic).ciphertext
+
+    @Benchmark
+    fun mlKem768Decaps(): Any = nodeCrypto.decapsulate(mlKemPrivate, mlKemCiphertext)
+
+    @Benchmark
+    fun mlDsa44KeyGen(): Any = nodeCrypto.generateKeyPairSync("ml-dsa-44").publicKey
+
+    fun mlDsa44KeyGenFromSeed(): Any = rawPublic(nodeCrypto.createPublicKey(pkcs8(PqDer.ML_DSA_44_PKCS8_SEED + Inputs.mlDsaSeed)), PqDer.ML_DSA_44_X509.size)
+
+    // Hedged, OpenSSL's default.
+    @Benchmark
+    fun mlDsa44Sign(): Any = nodeCrypto.sign(null, Inputs.message1k, mlDsaPrivate)
+
+    @Benchmark
+    fun mlDsa44Verify(): Boolean = nodeCrypto.verify(null, Inputs.message1k, mlDsaPublic, mlDsaSignature) as Boolean
+
+    private fun pkcs8(der: ByteArray): dynamic {
+        val options: dynamic = js("({ format: 'der', type: 'pkcs8' })")
+        options.key = js("Buffer").from(uint8(der))
+        return nodeCrypto.createPrivateKey(options)
+    }
+
+    private fun rawPublic(
+        key: dynamic,
+        prefix: Int,
+    ): dynamic = key.export(js("({ format: 'der', type: 'spki' })")).subarray(prefix)
 
     private fun aead(
         algorithm: String,

@@ -24,12 +24,19 @@ import kotlinx.benchmark.Benchmark
 import kotlinx.benchmark.Scope
 import kotlinx.benchmark.Setup
 import kotlinx.benchmark.State
+import org.bouncycastle.crypto.AsymmetricCipherKeyPair
+import org.bouncycastle.crypto.CipherParameters
 import org.bouncycastle.crypto.agreement.ECDHBasicAgreement
 import org.bouncycastle.crypto.digests.SHA256Digest
+import org.bouncycastle.crypto.digests.SHA3Digest
 import org.bouncycastle.crypto.digests.SHA512Digest
+import org.bouncycastle.crypto.digests.SHAKEDigest
 import org.bouncycastle.crypto.ec.CustomNamedCurves
 import org.bouncycastle.crypto.engines.AESEngine
 import org.bouncycastle.crypto.generators.HKDFBytesGenerator
+import org.bouncycastle.crypto.hpke.HPKE
+import org.bouncycastle.crypto.kems.MLKEMExtractor
+import org.bouncycastle.crypto.kems.MLKEMGenerator
 import org.bouncycastle.crypto.macs.HMac
 import org.bouncycastle.crypto.modes.ChaCha20Poly1305
 import org.bouncycastle.crypto.modes.GCMBlockCipher
@@ -39,10 +46,23 @@ import org.bouncycastle.crypto.params.ECPrivateKeyParameters
 import org.bouncycastle.crypto.params.ECPublicKeyParameters
 import org.bouncycastle.crypto.params.HKDFParameters
 import org.bouncycastle.crypto.params.KeyParameter
+import org.bouncycastle.crypto.params.MLDSAParameters
+import org.bouncycastle.crypto.params.MLDSAPrivateKeyParameters
+import org.bouncycastle.crypto.params.MLDSAPublicKeyParameters
+import org.bouncycastle.crypto.params.MLKEMParameters
+import org.bouncycastle.crypto.params.MLKEMPrivateKeyParameters
+import org.bouncycastle.crypto.params.MLKEMPublicKeyParameters
+import org.bouncycastle.crypto.params.ParametersWithRandom
+import org.bouncycastle.crypto.signers.MLDSASigner
 import org.bouncycastle.math.ec.rfc7748.X25519
 import org.bouncycastle.math.ec.rfc8032.Ed25519
+import org.bouncycastle.pqc.crypto.xwing.XWingKEMExtractor
+import org.bouncycastle.pqc.crypto.xwing.XWingKEMGenerator
+import org.bouncycastle.pqc.crypto.xwing.XWingPrivateKeyParameters
+import org.bouncycastle.pqc.crypto.xwing.XWingPublicKeyParameters
 import org.bouncycastle.util.BigIntegers
 import java.math.BigInteger
+import java.security.SecureRandom
 
 /**
  * Bouncy Castle's lightweight API: pure Java, like this library's Kotlin, and the usual
@@ -62,10 +82,36 @@ class BouncyCastle {
     private val p256Private = ECPrivateKeyParameters(BigInteger(1, Inputs.p256Private), p256)
     private val p256Public = ECPublicKeyParameters(p256.curve.decodePoint(Inputs.p256Public), p256)
 
+    // Post-quantum keys, parsed once from the fixed seeds; the randomized operations draw from
+    // one SecureRandom, as a caller would keep one.
+    private val random = SecureRandom()
+    val mlKemPrivate = MLKEMPrivateKeyParameters(MLKEMParameters.ml_kem_768, Inputs.mlKemSeed)
+    val mlKemPublic: MLKEMPublicKeyParameters = mlKemPrivate.publicKeyParameters
+    private lateinit var mlKemCiphertext: ByteArray
+    val mlDsaPrivate = MLDSAPrivateKeyParameters(MLDSAParameters.ml_dsa_44, Inputs.mlDsaSeed)
+    val mlDsaPublic: MLDSAPublicKeyParameters = mlDsaPrivate.publicKeyParameters
+    private lateinit var mlDsaSignature: ByteArray
+    val xWingPrivate = XWingPrivateKeyParameters(Inputs.xWingSeed)
+    val xWingPublic: XWingPublicKeyParameters = xWingPrivate.publicKeyParameters
+    private lateinit var xWingCiphertext: ByteArray
+    val hpkeXWing = HPKE(HPKE.mode_base, HPKE.kem_X_WING, HPKE.kdf_HKDF_SHA256, HPKE.aead_AES_GCM128)
+    val hpkeX25519 = HPKE(HPKE.mode_base, HPKE.kem_X25519_SHA256, HPKE.kdf_HKDF_SHA256, HPKE.aead_AES_GCM128)
+    lateinit var hpkeXWingKeys: AsymmetricCipherKeyPair
+    lateinit var hpkeX25519Keys: AsymmetricCipherKeyPair
+    private lateinit var hpkeXWingSealed: Array<ByteArray>
+    private lateinit var hpkeX25519Sealed: Array<ByteArray>
+
     @Setup
     fun setup() {
         Ed25519.generatePublicKey(Inputs.ed25519Seed, 0, ed25519Public, 0)
         ed25519Signature = ed25519Sign()
+        mlKemCiphertext = mlKem768Encaps()
+        mlDsaSignature = mlDsa44Sign()
+        xWingCiphertext = xWingEncaps()
+        hpkeXWingKeys = hpkeXWing.deriveKeyPair(Inputs.hpkeIkm)
+        hpkeX25519Keys = hpkeX25519.deriveKeyPair(Inputs.hpkeIkm)
+        hpkeXWingSealed = sealFull(hpkeXWing, hpkeXWingKeys)
+        hpkeX25519Sealed = sealFull(hpkeX25519, hpkeX25519Keys)
     }
 
     @Benchmark
@@ -136,6 +182,104 @@ class BouncyCastle {
 
     @Benchmark
     fun ed25519Verify(): Boolean = Ed25519.verify(ed25519Signature, 0, ed25519Public, 0, Inputs.message1k, 0, Inputs.message1k.size)
+
+    @Benchmark
+    fun sha3256(): ByteArray = sha3(256)
+
+    @Benchmark
+    fun sha3512(): ByteArray = sha3(512)
+
+    @Benchmark
+    fun shake128(): ByteArray = shake(128, 32)
+
+    @Benchmark
+    fun shake256(): ByteArray = shake(256, 64)
+
+    // From the seed: Bouncy Castle expands a 64-byte ML-KEM (or 32-byte ML-DSA) private key.
+    @Benchmark
+    fun mlKem768KeyGen(): ByteArray = MLKEMPrivateKeyParameters(MLKEMParameters.ml_kem_768, Inputs.mlKemSeed).publicKey
+
+    @Benchmark
+    fun mlKem768Encaps(): ByteArray = MLKEMGenerator(random).generateEncapsulated(mlKemPublic).encapsulation
+
+    @Benchmark
+    fun mlKem768Decaps(): ByteArray = MLKEMExtractor(mlKemPrivate).extractSecret(mlKemCiphertext)
+
+    @Benchmark
+    fun mlDsa44KeyGen(): ByteArray = MLDSAPrivateKeyParameters(MLDSAParameters.ml_dsa_44, Inputs.mlDsaSeed).publicKey
+
+    // Hedged: with a SecureRandom; without one Bouncy Castle signs deterministically.
+    @Benchmark
+    fun mlDsa44Sign(): ByteArray = mlDsa44SignWith(ParametersWithRandom(mlDsaPrivate, random))
+
+    fun mlDsa44SignWith(key: CipherParameters): ByteArray {
+        val signer = MLDSASigner()
+        signer.init(true, key)
+        signer.update(Inputs.message1k, 0, Inputs.message1k.size)
+        return signer.generateSignature()
+    }
+
+    @Benchmark
+    fun mlDsa44Verify(): Boolean = mlDsa44VerifyOf(mlDsaSignature)
+
+    fun mlDsa44VerifyOf(signature: ByteArray): Boolean {
+        val verifier = MLDSASigner()
+        verifier.init(false, mlDsaPublic)
+        verifier.update(Inputs.message1k, 0, Inputs.message1k.size)
+        return verifier.verifySignature(signature)
+    }
+
+    @Benchmark
+    fun xWingKeyGen(): ByteArray = XWingPrivateKeyParameters(Inputs.xWingSeed).publicKeyParameters.encoded
+
+    @Benchmark
+    fun xWingEncaps(): ByteArray = XWingKEMGenerator(random).generateEncapsulated(xWingPublic).encapsulation
+
+    // The parsed private key holds its expanded ML-KEM and X25519 keys, made once in the constructor.
+    @Benchmark
+    fun xWingDecaps(): ByteArray = XWingKEMExtractor(xWingPrivate).extractSecret(xWingCiphertext)
+
+    @Benchmark
+    fun hpkeXWingDeriveKeyPair(): ByteArray = hpkeXWing.serializePublicKey(hpkeXWing.deriveKeyPair(Inputs.hpkeIkm).public)
+
+    @Benchmark
+    fun hpkeXWingSeal(): ByteArray = sealFull(hpkeXWing, hpkeXWingKeys)[0]
+
+    @Benchmark
+    fun hpkeXWingOpen(): ByteArray = openFull(hpkeXWing, hpkeXWingKeys, hpkeXWingSealed)
+
+    @Benchmark
+    fun hpkeX25519Seal(): ByteArray = sealFull(hpkeX25519, hpkeX25519Keys)[0]
+
+    @Benchmark
+    fun hpkeX25519Open(): ByteArray = openFull(hpkeX25519, hpkeX25519Keys, hpkeX25519Sealed)
+
+    /** Single-shot SealBase: [ciphertext, enc]. */
+    fun sealFull(
+        hpke: HPKE,
+        keys: AsymmetricCipherKeyPair,
+    ): Array<ByteArray> = hpke.seal(keys.public, Inputs.hpkeInfo, Inputs.aad, Inputs.hpkeMessage, null, null, null)
+
+    fun openFull(
+        hpke: HPKE,
+        keys: AsymmetricCipherKeyPair,
+        sealed: Array<ByteArray>,
+    ): ByteArray = hpke.open(sealed[1], keys, Inputs.hpkeInfo, Inputs.aad, sealed[0], null, null, null)
+
+    private fun sha3(bits: Int): ByteArray {
+        val digest = SHA3Digest(bits)
+        digest.update(Inputs.message1k, 0, Inputs.message1k.size)
+        return ByteArray(bits / 8).also { digest.doFinal(it, 0) }
+    }
+
+    private fun shake(
+        bits: Int,
+        length: Int,
+    ): ByteArray {
+        val digest = SHAKEDigest(bits)
+        digest.update(Inputs.message1k, 0, Inputs.message1k.size)
+        return ByteArray(length).also { digest.doFinal(it, 0, length) }
+    }
 
     private fun aesGcm(message: ByteArray): ByteArray {
         val cipher = GCMBlockCipher.newInstance(AESEngine.newInstance())

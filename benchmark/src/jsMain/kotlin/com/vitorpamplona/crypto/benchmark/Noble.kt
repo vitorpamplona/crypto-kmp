@@ -44,10 +44,27 @@ class Noble {
     private var ed25519Public: dynamic = null
     private var ed25519Signature: dynamic = null
 
+    // Post-quantum: @noble/post-quantum, keys from the same seeds as crypto-kmp's.
+    private val mlKemSeed = uint8(Inputs.mlKemSeed)
+    private val mlDsaSeed = uint8(Inputs.mlDsaSeed)
+    val xWingSeed = uint8(Inputs.xWingSeed)
+    var mlKem: dynamic = null
+    private var mlKemCiphertext: dynamic = null
+    var mlDsa: dynamic = null
+    private var mlDsaSignature: dynamic = null
+    var xWingPublic: dynamic = null
+    private var xWingCiphertext: dynamic = null
+
     @Setup
     fun setup() {
         ed25519Public = NobleEd25519.ed25519.getPublicKey(ed25519Seed)
         ed25519Signature = NobleEd25519.ed25519.sign(message1k, ed25519Seed)
+        mlKem = NobleMlKem.ml_kem768.keygen(mlKemSeed)
+        mlKemCiphertext = NobleMlKem.ml_kem768.encapsulate(mlKem.publicKey).cipherText
+        mlDsa = NobleMlDsa.ml_dsa44.keygen(mlDsaSeed)
+        mlDsaSignature = NobleMlDsa.ml_dsa44.sign(message1k, mlDsa.secretKey)
+        xWingPublic = NobleHybrid.ml_kem768_x25519.keygen(xWingSeed).publicKey
+        xWingCiphertext = NobleHybrid.ml_kem768_x25519.encapsulate(xWingPublic).cipherText
     }
 
     @Benchmark
@@ -95,4 +112,44 @@ class Noble {
 
     @Benchmark
     fun ed25519Verify(): Boolean = NobleEd25519.ed25519.verify(ed25519Signature, message1k, ed25519Public) as Boolean
+
+    @Benchmark
+    fun sha3256(): Any = NobleSha3.sha3_256(message1k)
+
+    @Benchmark
+    fun sha3512(): Any = NobleSha3.sha3_512(message1k)
+
+    @Benchmark
+    fun shake128(): Any = NobleSha3.shake128(message1k, js("({ dkLen: 32 })"))
+
+    @Benchmark
+    fun shake256(): Any = NobleSha3.shake256(message1k, js("({ dkLen: 64 })"))
+
+    @Benchmark
+    fun mlKem768KeyGen(): Any = NobleMlKem.ml_kem768.keygen(mlKemSeed).publicKey
+
+    @Benchmark
+    fun mlKem768Encaps(): Any = NobleMlKem.ml_kem768.encapsulate(mlKem.publicKey).cipherText
+
+    @Benchmark
+    fun mlKem768Decaps(): Any = NobleMlKem.ml_kem768.decapsulate(mlKemCiphertext, mlKem.secretKey)
+
+    @Benchmark
+    fun mlDsa44KeyGen(): Any = NobleMlDsa.ml_dsa44.keygen(mlDsaSeed).publicKey
+
+    // Hedged, noble's default.
+    @Benchmark
+    fun mlDsa44Sign(): Any = NobleMlDsa.ml_dsa44.sign(message1k, mlDsa.secretKey)
+
+    @Benchmark
+    fun mlDsa44Verify(): Boolean = NobleMlDsa.ml_dsa44.verify(mlDsaSignature, message1k, mlDsa.publicKey) as Boolean
+
+    @Benchmark
+    fun xWingKeyGen(): Any = NobleHybrid.ml_kem768_x25519.keygen(xWingSeed).publicKey
+
+    @Benchmark
+    fun xWingEncaps(): Any = NobleHybrid.ml_kem768_x25519.encapsulate(xWingPublic).cipherText
+
+    @Benchmark
+    fun xWingDecaps(): Any = NobleHybrid.ml_kem768_x25519.decapsulate(xWingCiphertext, xWingSeed)
 }

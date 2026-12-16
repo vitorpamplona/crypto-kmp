@@ -20,10 +20,14 @@
  */
 package com.vitorpamplona.crypto.benchmark.android
 
+import android.crypto.hpke.Hpke
+import android.crypto.hpke.Message
+import android.os.Build
 import java.math.BigInteger
 import java.security.AlgorithmParameters
 import java.security.GeneralSecurityException
 import java.security.KeyFactory
+import java.security.KeyPairGenerator
 import java.security.MessageDigest
 import java.security.PrivateKey
 import java.security.PublicKey
@@ -33,6 +37,7 @@ import java.security.spec.ECParameterSpec
 import java.security.spec.ECPoint
 import java.security.spec.ECPrivateKeySpec
 import java.security.spec.ECPublicKeySpec
+import java.security.spec.EncodedKeySpec
 import java.security.spec.PKCS8EncodedKeySpec
 import java.security.spec.X509EncodedKeySpec
 import javax.crypto.Cipher
@@ -67,6 +72,21 @@ class AndroidJcaOperations : Operations {
         KeyFactory.getInstance("EC").generatePublic(
             ECPublicKeySpec(ECPoint(BigInteger(1, Inputs.p256Public.copyOfRange(1, 33)), BigInteger(1, Inputs.p256Public.copyOfRange(33, 65))), p256),
         )
+
+    // Post-quantum, where this device's Conscrypt has it. Conscrypt's sources register ML-KEM,
+    // ML-DSA and X-Wing keys, ML-DSA signatures and HPKE (X25519, ML-KEM and X-Wing suites), but no
+    // SHA-3; android.jar has no javax.crypto.KEM through API 37, so an app reaches ML-KEM and
+    // X-Wing encapsulation only through android.crypto.hpke (API 37). The keys are crypto-kmp's.
+    private val kmp = CryptoKmpOperations()
+    private val mlDsaPrivate: PrivateKey? = pq { KeyFactory.getInstance("ML-DSA").generatePrivate(PKCS8EncodedKeySpec(Inputs.ML_DSA_44_PKCS8_SEED + Inputs.mlDsaSeed)) }
+    val mlDsaPublic: PublicKey? = pq { KeyFactory.getInstance("ML-DSA").generatePublic(X509EncodedKeySpec(Inputs.ML_DSA_44_X509 + kmp.mlDsa.publicKey)) }
+    private val mlDsaSignature: ByteArray? = mlDsa44Sign()
+    private val hpkeX25519 = hpke("DHKEM_X25519_HKDF_SHA256/HKDF_SHA256/AES_128_GCM")
+    private val hpkeXWing = hpke("XWING/HKDF_SHA256/AES_128_GCM")
+    private val hpkeX25519Private: PrivateKey? = pq { KeyFactory.getInstance("XDH").generatePrivate(PKCS8EncodedKeySpec(Inputs.X25519_PKCS8 + kmp.hpkeX25519Keys.first)) }
+    private val hpkeX25519Public: PublicKey? = pq { KeyFactory.getInstance("XDH").generatePublic(X509EncodedKeySpec(Inputs.X25519_X509 + kmp.hpkeX25519Keys.second)) }
+    private val hpkeXWingPrivate: PrivateKey? = pq { KeyFactory.getInstance("XWING").generatePrivate(RawKeySpec(kmp.hpkeXWingKeys.first)) }
+    private val hpkeXWingPublic: PublicKey? = pq { KeyFactory.getInstance("XWING").generatePublic(RawKeySpec(kmp.hpkeXWingKeys.second)) }
 
     override fun sha256(): ByteArray = MessageDigest.getInstance("SHA-256").digest(Inputs.message1k)
 
@@ -132,6 +152,95 @@ class AndroidJcaOperations : Operations {
         }
     }
 
+    override fun sha3256() = pq { MessageDigest.getInstance("SHA3-256").digest(Inputs.message1k) }
+
+    override fun sha3512() = pq { MessageDigest.getInstance("SHA3-512").digest(Inputs.message1k) }
+
+    // Random key pairs: JCA takes no seed.
+    override fun mlKem768KeyGen() =
+        pq {
+            KeyPairGenerator
+                .getInstance("ML-KEM-768")
+                .generateKeyPair()
+                .public.encoded
+        }
+
+    override fun mlDsa44KeyGen() =
+        pq {
+            KeyPairGenerator
+                .getInstance("ML-DSA-44")
+                .generateKeyPair()
+                .public.encoded
+        }
+
+    override fun mlDsa44Sign(): ByteArray? {
+        val key = mlDsaPrivate ?: return null
+        return Signature.getInstance("ML-DSA").run {
+            initSign(key)
+            update(Inputs.message1k)
+            sign()
+        }
+    }
+
+    override fun mlDsa44Verify(): Boolean? = mlDsaSignature?.let { verify(it) }
+
+    fun verify(signature: ByteArray): Boolean? {
+        val key = mlDsaPublic ?: return null
+        return Signature.getInstance("ML-DSA").run {
+            initVerify(key)
+            update(Inputs.message1k)
+            verify(signature)
+        }
+    }
+
+    override fun xWingKeyGen() =
+        pq {
+            KeyPairGenerator
+                .getInstance("XWING")
+                .generateKeyPair()
+                .public.encoded
+        }
+
+    override fun hpkeXWingSeal() = sealXWing()?.ciphertext
+
+    fun sealXWing() = seal(hpkeXWing, hpkeXWingPublic)
+
+    fun sealX25519() = seal(hpkeX25519, hpkeX25519Public)
+
+    override fun hpkeXWingOpen() = open(hpkeXWing, hpkeXWingPrivate, kmp.hpkeXWingSealed.enc, kmp.hpkeXWingSealed.ciphertext)
+
+    override fun hpkeX25519Seal() = sealX25519()?.ciphertext
+
+    override fun hpkeX25519Open() = open(hpkeX25519, hpkeX25519Private, kmp.hpkeX25519Sealed.enc, kmp.hpkeX25519Sealed.ciphertext)
+
+    /** Single-shot seal of HPKE's message, or null below API 37 or without the suite. */
+    fun seal(
+        hpke: Any?,
+        key: PublicKey?,
+    ): Message? {
+        if (Build.VERSION.SDK_INT < 37 || hpke == null || key == null) return null
+        return (hpke as Hpke).seal(key, Inputs.hpkeInfo, Inputs.hpkeMessage, Inputs.aad)
+    }
+
+    fun open(
+        hpke: Any?,
+        key: PrivateKey?,
+        enc: ByteArray,
+        ciphertext: ByteArray,
+    ): ByteArray? {
+        if (Build.VERSION.SDK_INT < 37 || hpke == null || key == null) return null
+        return (hpke as Hpke).open(key, Inputs.hpkeInfo, Message(enc, ciphertext), Inputs.aad)
+    }
+
+    private fun hpke(suite: String): Any? = if (Build.VERSION.SDK_INT < 37) null else pq { Hpke.getInstance(suite) }
+
+    /** A key in Conscrypt's "raw" encoding, which its X-Wing key factory reads. */
+    private class RawKeySpec(
+        key: ByteArray,
+    ) : EncodedKeySpec(key) {
+        override fun getFormat() = "raw"
+    }
+
     private fun aesGcm(message: ByteArray): ByteArray =
         Cipher.getInstance("AES/GCM/NoPadding").run {
             init(Cipher.ENCRYPT_MODE, aesKey, GCMParameterSpec(128, nonces.next()))
@@ -149,8 +258,8 @@ class AndroidJcaOperations : Operations {
         }
 
     private companion object {
-        val X25519_PKCS8 = Inputs.hex("302e020100300506032b656e04220420")
-        val X25519_X509 = Inputs.hex("302a300506032b656e032100")
+        val X25519_PKCS8 = Inputs.X25519_PKCS8
+        val X25519_X509 = Inputs.X25519_X509
         val ED25519_PKCS8 = Inputs.hex("302e020100300506032b657004220420")
         val ED25519_X509 = Inputs.hex("302a300506032b6570032100")
 
@@ -158,6 +267,21 @@ class AndroidJcaOperations : Operations {
             prefix: ByteArray,
             key: ByteArray,
         ) = prefix + key
+
+        /**
+         * Null where this device lacks a post-quantum algorithm, its key format or (below the
+         * API that added it) its class.
+         */
+        fun <T> pq(block: () -> T): T? =
+            try {
+                block()
+            } catch (e: GeneralSecurityException) {
+                null
+            } catch (e: IllegalArgumentException) {
+                null
+            } catch (e: LinkageError) {
+                null
+            }
 
         /** Null where this Android version lacks the algorithm, or its key format. */
         fun <T> orNull(block: () -> T): T? =

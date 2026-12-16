@@ -27,13 +27,27 @@ import com.vitorpamplona.crypto.curve25519.Ed25519
 import com.vitorpamplona.crypto.curve25519.X25519
 import com.vitorpamplona.crypto.digest.DigestInstance
 import com.vitorpamplona.crypto.ec.P256
+import com.vitorpamplona.crypto.hpke.Hpke
+import com.vitorpamplona.crypto.hpke.HpkeAead
+import com.vitorpamplona.crypto.hpke.HpkeKdf
+import com.vitorpamplona.crypto.hpke.HpkeKem
+import com.vitorpamplona.crypto.hpke.HpkeSealed
 import com.vitorpamplona.crypto.kdf.Hkdf
 import com.vitorpamplona.crypto.mac.MacInstance
+import com.vitorpamplona.crypto.mldsa.MlDsa44
+import com.vitorpamplona.crypto.mldsa.MlDsaKeyPair
+import com.vitorpamplona.crypto.mlkem.MlKem768
+import com.vitorpamplona.crypto.mlkem.MlKemKeyPair
+import com.vitorpamplona.crypto.xwing.XWing
 import kotlinx.benchmark.Benchmark
 import kotlinx.benchmark.Scope
 import kotlinx.benchmark.Setup
 import kotlinx.benchmark.State
 import com.vitorpamplona.crypto.sha2.sha256 as sha256Of
+import com.vitorpamplona.crypto.sha3.sha3256 as sha3256Of
+import com.vitorpamplona.crypto.sha3.sha3512 as sha3512Of
+import com.vitorpamplona.crypto.sha3.shake128 as shake128Of
+import com.vitorpamplona.crypto.sha3.shake256 as shake256Of
 
 /**
  * This library, through its public API, on every platform the benchmarks run on. The other
@@ -47,12 +61,37 @@ class CryptoKmp {
     private lateinit var ed25519Public: ByteArray
     private lateinit var ed25519Signature: ByteArray
 
+    // Post-quantum keys and messages, made once from the fixed seeds in Inputs.
+    lateinit var mlKem: MlKemKeyPair
+    lateinit var mlKemCiphertext: ByteArray
+    lateinit var mlDsa: MlDsaKeyPair
+    lateinit var mlDsaSignature: ByteArray
+    lateinit var xWingPublic: ByteArray
+    lateinit var xWingCiphertext: ByteArray
+    val hpkeXWing = Hpke(HpkeKem.XWING, HpkeKdf.HKDF_SHA256, HpkeAead.AES_128_GCM)
+    val hpkeX25519 = Hpke(HpkeKem.DHKEM_X25519_HKDF_SHA256, HpkeKdf.HKDF_SHA256, HpkeAead.AES_128_GCM)
+    lateinit var hpkeXWingKeys: Pair<ByteArray, ByteArray>
+    lateinit var hpkeX25519Keys: Pair<ByteArray, ByteArray>
+    lateinit var hpkeXWingSealed: HpkeSealed
+    lateinit var hpkeX25519Sealed: HpkeSealed
+
     @Setup
     fun setup() {
         val pair = Ed25519.keyPairFromSeed(Inputs.ed25519Seed)
         ed25519Private = pair.privateKey
         ed25519Public = pair.publicKey
         ed25519Signature = Ed25519.sign(Inputs.message1k, ed25519Private)
+
+        mlKem = MlKem768.keyPairFromSeed(Inputs.mlKemSeed)
+        mlKemCiphertext = MlKem768.encapsulate(mlKem.encapsulationKey).ciphertext
+        mlDsa = MlDsa44.keyPairFromSeed(Inputs.mlDsaSeed)
+        mlDsaSignature = MlDsa44.sign(mlDsa.privateKey, Inputs.message1k)
+        xWingPublic = XWing.publicKey(Inputs.xWingSeed)
+        xWingCiphertext = XWing.encapsulate(xWingPublic).ciphertext
+        hpkeXWingKeys = hpkeXWing.deriveKeyPair(Inputs.hpkeIkm)
+        hpkeX25519Keys = hpkeX25519.deriveKeyPair(Inputs.hpkeIkm)
+        hpkeXWingSealed = hpkeXWing.seal(hpkeXWingKeys.second, Inputs.hpkeInfo, Inputs.aad, Inputs.hpkeMessage)
+        hpkeX25519Sealed = hpkeX25519.seal(hpkeX25519Keys.second, Inputs.hpkeInfo, Inputs.aad, Inputs.hpkeMessage)
     }
 
     @Benchmark
@@ -106,4 +145,61 @@ class CryptoKmp {
 
     @Benchmark
     fun ed25519Verify(): Boolean = Ed25519.verify(Inputs.message1k, ed25519Signature, ed25519Public)
+
+    // Post-quantum. Keys are this library's byte encodings, which its API takes on every call.
+
+    @Benchmark
+    fun sha3256(): ByteArray = sha3256Of(Inputs.message1k)
+
+    @Benchmark
+    fun sha3512(): ByteArray = sha3512Of(Inputs.message1k)
+
+    @Benchmark
+    fun shake128(): ByteArray = shake128Of(Inputs.message1k, 32)
+
+    @Benchmark
+    fun shake256(): ByteArray = shake256Of(Inputs.message1k, 64)
+
+    @Benchmark
+    fun mlKem768KeyGen(): ByteArray = MlKem768.keyPairFromSeed(Inputs.mlKemSeed).encapsulationKey
+
+    @Benchmark
+    fun mlKem768Encaps(): ByteArray = MlKem768.encapsulate(mlKem.encapsulationKey).ciphertext
+
+    @Benchmark
+    fun mlKem768Decaps(): ByteArray = MlKem768.decapsulate(mlKem.decapsulationKey, mlKemCiphertext)
+
+    @Benchmark
+    fun mlDsa44KeyGen(): ByteArray = MlDsa44.keyPairFromSeed(Inputs.mlDsaSeed).publicKey
+
+    // Hedged, FIPS 204's default and every other library's: fresh randomness on each call.
+    @Benchmark
+    fun mlDsa44Sign(): ByteArray = MlDsa44.sign(mlDsa.privateKey, Inputs.message1k)
+
+    @Benchmark
+    fun mlDsa44Verify(): Boolean = MlDsa44.verify(mlDsa.publicKey, Inputs.message1k, mlDsaSignature)
+
+    @Benchmark
+    fun xWingKeyGen(): ByteArray = XWing.publicKey(Inputs.xWingSeed)
+
+    @Benchmark
+    fun xWingEncaps(): ByteArray = XWing.encapsulate(xWingPublic).ciphertext
+
+    @Benchmark
+    fun xWingDecaps(): ByteArray = XWing.decapsulate(Inputs.xWingSeed, xWingCiphertext)
+
+    @Benchmark
+    fun hpkeXWingDeriveKeyPair(): ByteArray = hpkeXWing.deriveKeyPair(Inputs.hpkeIkm).second
+
+    @Benchmark
+    fun hpkeXWingSeal(): ByteArray = hpkeXWing.seal(hpkeXWingKeys.second, Inputs.hpkeInfo, Inputs.aad, Inputs.hpkeMessage).ciphertext
+
+    @Benchmark
+    fun hpkeXWingOpen(): ByteArray = hpkeXWing.open(hpkeXWingSealed.enc, hpkeXWingKeys.first, Inputs.hpkeInfo, Inputs.aad, hpkeXWingSealed.ciphertext)
+
+    @Benchmark
+    fun hpkeX25519Seal(): ByteArray = hpkeX25519.seal(hpkeX25519Keys.second, Inputs.hpkeInfo, Inputs.aad, Inputs.hpkeMessage).ciphertext
+
+    @Benchmark
+    fun hpkeX25519Open(): ByteArray = hpkeX25519.open(hpkeX25519Sealed.enc, hpkeX25519Keys.first, Inputs.hpkeInfo, Inputs.aad, hpkeX25519Sealed.ciphertext)
 }
