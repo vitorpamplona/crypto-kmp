@@ -454,8 +454,13 @@ public object MlDsa44 {
         }
     }
 
-    /** HintBitUnpack (Algorithm 21), rejecting every non-canonical encoding. */
-    private fun unpackHints(
+    /**
+     * HintBitUnpack (Algorithm 21), rejecting every non-canonical encoding: a count that goes
+     * down or past omega, indices not strictly increasing within a polynomial, a non-zero
+     * unused index byte. Reads the K + omega bytes at [off] of [sig] and sets [h], all zero on
+     * entry.
+     */
+    internal fun unpackHints(
         h: Array<IntArray>,
         sig: ByteArray,
         off: Int,

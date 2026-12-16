@@ -25,6 +25,7 @@ import com.vitorpamplona.crypto.toHexKey
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 
 /**
  * FIPS 202 known answers: the NIST example values (empty, "abc", 200 bytes of 0xa3, a million
@@ -103,5 +104,81 @@ class Sha3Test {
         reused.squeeze(10)
         reused.reset()
         assertContentEquals(shake128(data, 64), reused.update(data).squeeze(64))
+    }
+
+    @Test
+    fun sha3512AroundTheRate() {
+        // SHA3-512's rate is 72 bytes: one block short, exactly one, one over, and two.
+        val expected =
+            mapOf(
+                71 to "3ccc850d53a1287af7b4560b2ef0d43eb5d9a80d62a0e9cf1dbc040135921104d4395168e90bfc871773ebb34bca1bd67056e1cc7dc7a48ff7c3167d389f117c",
+                72 to "5d63f2bbe971a983ac6847480106e4e1264ee3a0befd79954914e1d86e795b2e18238f12fc5e46cb9cc78efdec610a93647cc04e1c23d8caaa6a58c21dd26c07",
+                73 to "921d9b7b2b0f3066a1646dbb058c979cb3925dec0f8c269faaa7f9648e73465ae55ec527257d5d5e1cfdbf5d6799bea1004b6186f5108c74e3b92fe924166558",
+                143 to "eb9748309c6b70ffe82820052ad26ea99f43968d2af359adc804b2a76741a62ea8d710f018ea113c2259d0bd6687e3838602ae6c1dff727ae985f059141c7217",
+                144 to "e1951b8bcb58ca75a34af80a7a2b765cad4257fe383a79b55bf21f180b75f6e5b08f09598851eeea7d13486387618d6c6bf88cf23c0088a3f783f59a06d60493",
+            )
+        for ((n, hash) in expected) assertEquals(hash, sha3512(counting(n)).toHexKey(), "input of $n bytes")
+    }
+
+    @Test
+    fun shake256SplitAbsorbsAroundItsRate() {
+        // hashlib: SHA-256 of SHAKE256(counting(1000), 300).
+        val expected = "c191b773d53522fe812a032fdfa9213a2a1c8d5448e68f33d78e2cbf82f8ba37"
+        val data = counting(1000)
+        for (split in listOf(1, 7, 8, 9, 128, 135, 136, 137, 143, 144, 271, 272, 273)) {
+            // Two array updates meeting at [split], then the rest in one more from [split] + 136.
+            val second = minOf(split + 136, data.size)
+            val out =
+                Shake
+                    .shake256()
+                    .update(data, 0, split)
+                    .update(data, split, second - split)
+                    .update(data, second, data.size - second)
+                    .squeeze(300)
+            assertEquals(expected, sha256(out).toHexKey(), "split at $split")
+        }
+        assertEquals(expected, sha256(shake256(data, 300)).toHexKey())
+    }
+
+    @Test
+    fun squeezingWholeLanesMatchesBytes() {
+        // hashlib: SHA-256 of SHAKE128("", 1000). Read in pieces that start on and off a lane.
+        val expected = "218ae7a5107911c8702edb40ec361ebbe57b6b6288287889361baabdb4d5cc9c"
+        for (pieces in listOf(listOf(1000), listOf(1, 7, 8, 9, 975), listOf(3, 165, 168, 664), listOf(8, 8, 160, 1, 823))) {
+            val shake = Shake.shake128()
+            val out = ByteArray(1000)
+            var at = 0
+            for (piece in pieces) {
+                shake.squeeze(out, at, piece)
+                at += piece
+            }
+            assertEquals(expected, sha256(out).toHexKey(), "pieces $pieces")
+        }
+    }
+
+    @Test
+    fun negativeLengthsAndUpdateAfterSqueezeAreRejected() {
+        assertFailsWith<IllegalArgumentException> { shake128(ByteArray(1), -1) }
+        assertFailsWith<IllegalArgumentException> { shake256(ByteArray(1), -1) }
+        assertFailsWith<IllegalArgumentException> { Shake.shake256().squeeze(-1) }
+        assertFailsWith<IllegalArgumentException> { Shake.shake256().squeeze(ByteArray(4), 1, 4) }
+        assertFailsWith<IllegalArgumentException> { Shake.shake256().update(ByteArray(4), 2, 3) }
+        assertEquals(0, shake256(ByteArray(1), 0).size)
+        val shake = Shake.shake128().update(byteArrayOf(1))
+        shake.squeeze(1)
+        assertFailsWith<IllegalStateException> { shake.update(byteArrayOf(2)) }
+        assertFailsWith<IllegalStateException> { shake.update(2) }
+        assertFailsWith<IllegalStateException> { shake.update(byteArrayOf(2), 0, 1) }
+    }
+
+    @Test
+    fun resetWipesTheSponge() {
+        // A short input leaves the permutation's input recoverable from the state; reset zeroes it.
+        val sponge = Keccak(SHAKE256_RATE, SHAKE_SUFFIX)
+        sponge.absorb(ByteArray(32) { 0x5a })
+        sponge.squeeze(32)
+        sponge.reset()
+        // Back to the all-zero state: the output of the empty input, not of the 32 bytes.
+        assertContentEquals(Shake.shake256().squeeze(32), sponge.squeeze(32))
     }
 }

@@ -13,6 +13,8 @@ Usage: python3 -I scripts/pq/generate.py <dir>
   xwing-test-vectors.json, the draft-connolly-cfrg-xwing-kem-06 vectors as the x-wing 0.1.1 crate
       ships them (tests/test-vectors.json);
   hpke-test-vectors.json from https://github.com/cfrg/draft-irtf-cfrg-hpke (RFC 9180);
+  hpke_x25519_decrypt_test.json, hpke_x25519_encap_test.json, hpke_x25519_sequence_test.json
+      from Wycheproof's testvectors_v1 too (RFC 9180 DHKEM(X25519) with every KDF);
   hpke-pq-test-vectors.json, draft-ietf-hpke-pq's test-vectors.json from
       https://github.com/hpkewg/hpke-pq (its X-Wing rows with a two-stage HKDF).
 
@@ -111,6 +113,11 @@ def mlkem_acvp(src, header):
         "and ML-KEM-encapDecap-FIPS203 (sha256 %s), internalProjection.json, ML-KEM-768. Public domain." % edh])
 
 
+# sigGen 112 (internal interface, deterministic) is the one ACVP vector whose signing reaches
+# MakeHint's (a0 == -gamma2 and a1 != 0) case: without it that term is untested.
+KEEP_SIGGEN = {112}
+
+
 def interface(g):
     if g.get("preHash") == "preHash":
         return None
@@ -128,7 +135,8 @@ def mldsa_acvp(src, header):
         i = interface(g)
         if i is None:
             continue
-        tests = sorted(g["tests"], key=lambda t: (len(t.get("message", t.get("mu", ""))), t["tcId"]))[:3]
+        ordered = sorted(g["tests"], key=lambda t: (len(t.get("message", t.get("mu", ""))), t["tcId"]))
+        tests = ordered[:3] + [t for t in ordered[3:] if t["tcId"] in KEEP_SIGGEN]
         for t in tests:
             rnd = "00" * 32 if g["deterministic"] else t["rnd"]
             siggen.append([str(t["tcId"]), i, t["sk"], t.get("message", t.get("mu")), t.get("context", ""), rnd, h(t["signature"])])
@@ -167,16 +175,17 @@ def flags(t):
 
 def wycheproof_mlkem(src, header):
     d, dh = load(src, "mlkem_768_test.json")
+    # At most two vectors per kind (result, flags and comment, its trailing number dropped), but
+    # every flagged one: the MalleableCiphertext rows each change a different ciphertext byte.
     rows = []
-    valid = 0
+    seen = {}
     for g in d["testGroups"]:
         for t in g["tests"]:
-            if t["result"] == "valid" and not t.get("flags"):
-                valid += 1
-                if valid > 6:
-                    continue
+            key = (t["result"], flags(t), (t.get("comment") or "").rstrip("0123456789 "))
+            seen[key] = seen.get(key, 0) + 1
+            if seen[key] > 2 and not t.get("flags"):
+                continue
             rows.append([str(t["tcId"]), t["result"], flags(t), t.get("seed", ""), h(t.get("ek", "")) if t.get("ek") else "", t.get("c", ""), t.get("K", "")])
-    rows = rows[:24]
     e, eh = load(src, "mlkem_768_encaps_test.json")
     enc = []
     seen = {}
@@ -197,6 +206,9 @@ def wycheproof_mlkem(src, header):
         "mlkem_768_encaps_test.json (sha256 %s, subset)," % eh,
         "mlkem_768_semi_expanded_decaps_test.json (sha256 %s)." % sh,
         "Copyright Google LLC and the Wycheproof contributors, Apache License 2.0 (see ../wycheproof/LICENSE)."])
+
+
+KEEP_VERIFY_FLAGS = {"InvalidHintsEncoding", "InvalidContext"}
 
 
 def wycheproof_mldsa(src, header):
@@ -225,7 +237,9 @@ def wycheproof_mldsa(src, header):
         for t in g["tests"]:
             key = (t["result"], flags(t))
             seen[key] = seen.get(key, 0) + 1
-            if seen[key] > 2:
+            # Every hint-encoding and context case is its own check (padding, count past omega,
+            # repeated or reversed indices, the length byte); the rest two per kind.
+            if seen[key] > 2 and not any(f in KEEP_VERIFY_FLAGS for f in t.get("flags", [])):
                 continue
             rows.append([str(t["tcId"]), t["result"], flags(t), str(len(pks) - 1), t.get("msg", ""), t.get("mu", ""), t.get("ctx", ""), t.get("sig", "")])
     used = sorted({int(r[3]) for r in rows})
@@ -235,8 +249,8 @@ def wycheproof_mldsa(src, header):
     write(header, "WycheproofMlDsa44Verify.kt", [
         ("WYCHEPROOF_MLDSA44_VERIFY_KEYS", "publicKey, one per test group used below", [pks[i] for i in used]),
         ("WYCHEPROOF_MLDSA44_VERIFY", "tcId|result|flags|index into WYCHEPROOF_MLDSA44_VERIFY_KEYS|msg|mu (instead of msg)|ctx|sig", rows),
-    ], ["Project Wycheproof testvectors_v1: mldsa_44_verify_test.json (sha256 %s), at most two" % vh,
-        "vectors per result and flag set.",
+    ], ["Project Wycheproof testvectors_v1: mldsa_44_verify_test.json (sha256 %s), every" % vh,
+        "InvalidHintsEncoding and InvalidContext vector and at most two of every other result and flag set.",
         "Copyright Google LLC and the Wycheproof contributors, Apache License 2.0 (see ../wycheproof/LICENSE)."])
 
 
@@ -255,15 +269,55 @@ def hpke(src, header):
     for v in d:
         if v["mode"] != 0 or v["kem_id"] != 0x20:
             continue
-        e = v["encryptions"][0] if v["encryptions"] else {}
         x = v["exports"][0] if v["exports"] else {"exporter_context": "", "L": 0, "exported_value": ""}
-        rows.append([str(v["kdf_id"]), str(v["aead_id"]), v["ikmR"], v["ikmE"], v["pkRm"], v["info"], v["enc"],
-                     e.get("aad", ""), e.get("pt", ""), e.get("ct", ""),
-                     x["exporter_context"], str(x["L"]), x["exported_value"]])
+        row = [str(v["kdf_id"]), str(v["aead_id"]), v["ikmR"], v["ikmE"], v["pkRm"], v["info"], v["enc"],
+               x["exporter_context"], str(x["L"]), x["exported_value"]]
+        # Sequence numbers 0, 1, 255 and 256: the nonce's last byte, and the carry into the next.
+        for seq in HPKE_SEQUENCES:
+            if seq < len(v["encryptions"]):
+                e = v["encryptions"][seq]
+                row += [str(seq), e["aad"], e["pt"], e["ct"]]
+        rows.append(row)
     write(header, "HpkeVectors.kt", [
-        ("HPKE_BASE_X25519_VECTORS", "kdf|aead|ikmR|ikmE|pkR|info|enc|aad|pt|ct|exporterContext|L|exported", rows),
-    ], ["RFC 9180 test vectors, base mode with DHKEM(X25519, HKDF-SHA256), first encryption and",
-        "first export each, from cfrg/draft-irtf-cfrg-hpke test-vectors.json (sha256 %s)." % dh])
+        ("HPKE_BASE_X25519_VECTORS",
+         "kdf|aead|ikmR|ikmE|pkR|info|enc|exporterContext|L|exported, then seq|aad|pt|ct for each kept encryption", rows),
+    ], ["RFC 9180 test vectors, base mode with DHKEM(X25519, HKDF-SHA256), encryptions 0, 1, 255 and",
+        "256 and the first export each, from cfrg/draft-irtf-cfrg-hpke test-vectors.json (sha256 %s)." % dh])
+
+
+HPKE_SEQUENCES = [0, 1, 255, 256]
+
+
+def wycheproof_hpke(src, header):
+    d, dh = load(src, "hpke_x25519_decrypt_test.json")
+    decrypt = []
+    for g in d["testGroups"]:
+        for t in g["tests"]:
+            decrypt.append([str(t["tcId"]), t["result"], flags(t), str(g["kdfId"]), str(g["aeadId"]), t["skRm"], t["pkRm"],
+                            t.get("ikmE", ""), t["info"], t["enc"], t["aad"], t["pt"], t["ct"]])
+    e, eh = load(src, "hpke_x25519_encap_test.json")
+    encap = []
+    for g in e["testGroups"]:
+        for t in g["tests"]:
+            encap.append([str(t["tcId"]), t["result"], flags(t), str(g["kdfId"]), str(g["aeadId"]), t["pkRm"], t["ikmE"],
+                          t["info"], t["enc"], t["aad"], t["pt"], t["ct"]])
+    q, qh = load(src, "hpke_x25519_sequence_test.json")
+    sequence = []
+    for g in q["testGroups"]:
+        for t in g["tests"]:
+            row = [str(t["tcId"]), t["result"], flags(t), str(g["kdfId"]), str(g["aeadId"]), t["skRm"], t["info"], t["enc"]]
+            for x in t["decryptions"]:
+                row += [str(x["sequenceNumber"]), x["result"], x["aad"], x["pt"], x["ct"]]
+            sequence.append(row)
+    write(header, "WycheproofHpke.kt", [
+        ("WYCHEPROOF_HPKE_X25519_DECRYPT", "tcId|result|flags|kdf|aead|skR|pkR|ikmE (valid only)|info|enc|aad|pt|ct", decrypt),
+        ("WYCHEPROOF_HPKE_X25519_ENCAP", "tcId|result|flags|kdf|aead|pkR|ikmE|info|enc|aad|pt|ct", encap),
+        ("WYCHEPROOF_HPKE_X25519_SEQUENCE",
+         "tcId|result|flags|kdf|aead|skR|info|enc, then seq|result|aad|pt|ct for each Open in order", sequence),
+    ], ["Project Wycheproof testvectors_v1: hpke_x25519_decrypt_test.json (sha256 %s)," % dh,
+        "hpke_x25519_encap_test.json (sha256 %s)," % eh,
+        "hpke_x25519_sequence_test.json (sha256 %s)." % qh,
+        "Copyright Google LLC and the Wycheproof contributors, Apache License 2.0 (see ../wycheproof/LICENSE)."])
 
 
 def hpke_pq(src, header):
@@ -295,6 +349,7 @@ def main(src):
         (wycheproof_mldsa, "mldsa_44_sign_seed_test.json"),
         (xwing, "xwing-test-vectors.json"),
         (hpke, "hpke-test-vectors.json"),
+        (wycheproof_hpke, "hpke_x25519_decrypt_test.json"),
         (hpke_pq, "hpke-pq-test-vectors.json"),
     ]
     for generate, marker in generators:

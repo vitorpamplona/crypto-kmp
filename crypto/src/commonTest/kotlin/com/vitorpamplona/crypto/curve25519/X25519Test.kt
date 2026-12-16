@@ -183,4 +183,46 @@ class X25519Test {
         assertFailsWith<IllegalArgumentException> { X25519.dh(alicePrivate.hexToByteArray(), ByteArray(33)) }
         assertFailsWith<IllegalArgumentException> { X25519.publicFromPrivate(ByteArray(0)) }
     }
+
+    @Test
+    fun dhUncheckedKeepsTheZeroSecretThatDhRejects() {
+        val random = Random(25519)
+        for (u in SMALL_ORDER_ENCODINGS) {
+            val k = random.nextBytes(32)
+            assertContentEquals(ByteArray(32), X25519.dhUnchecked(k, u.hexToByteArray()), "X25519(k, $u)")
+            assertFailsWith<IllegalArgumentException> { X25519.dh(k, u.hexToByteArray()) }
+        }
+        repeat(8) {
+            val k = random.nextBytes(32)
+            val u = X25519.publicFromPrivate(random.nextBytes(32))
+            assertContentEquals(X25519.dh(k, u), X25519.dhUnchecked(k, u))
+        }
+        assertContentEquals(shared.hexToByteArray(), X25519.dhUnchecked(alicePrivate.hexToByteArray(), bobPublic.hexToByteArray()))
+        assertFailsWith<IllegalArgumentException> { X25519.dhUnchecked(ByteArray(31), ByteArray(32)) }
+        assertFailsWith<IllegalArgumentException> { X25519.dhUnchecked(ByteArray(32), ByteArray(33)) }
+    }
+
+    companion object {
+        /**
+         * The 14 encodings of X25519's small-order points: the 5 canonical u (0, 1, the two of
+         * order 8, p - 1), p and p + 1, and each with bit 255 set (Wycheproof's SmallOrderEnc).
+         */
+        val SMALL_ORDER_ENCODINGS =
+            listOf(
+                "0000000000000000000000000000000000000000000000000000000000000000",
+                "0100000000000000000000000000000000000000000000000000000000000000",
+                "e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800",
+                "5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f1157",
+                "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+                "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+                "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+                "0000000000000000000000000000000000000000000000000000000000000080",
+                "0100000000000000000000000000000000000000000000000000000000000080",
+                "e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b880",
+                "5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f11d7",
+                "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+                "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+                "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+            )
+    }
 }

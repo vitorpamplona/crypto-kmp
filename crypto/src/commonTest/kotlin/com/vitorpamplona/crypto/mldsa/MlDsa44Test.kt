@@ -31,6 +31,8 @@ import com.vitorpamplona.crypto.pqvectors.WYCHEPROOF_MLDSA44_VERIFY
 import com.vitorpamplona.crypto.pqvectors.WYCHEPROOF_MLDSA44_VERIFY_KEYS
 import com.vitorpamplona.crypto.sha2.sha256
 import com.vitorpamplona.crypto.toHexKey
+import kotlin.math.abs
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -233,5 +235,105 @@ class MlDsa44Test {
                 assertEquals(if (expected) 1 else 0, h[i], "MakeHint(${a0[i]}, ${a1[i]})")
             }
         }
+    }
+
+    /** HighBits(r) of FIPS 204 Algorithm 37, from [decompose] (the definition). */
+    private fun highBits(r: Int): Int = decompose(r).first
+
+    /**
+     * MakeHint as signing calls it, against FIPS 204 Algorithm 39 itself: the reference's
+     * makeHint88(a0, a1) with a0 = LowBits(v) + t and a1 = HighBits(v) must be
+     * HighBits(v + t) != HighBits(v), for v = w - cs2 with |LowBits(v)| < gamma2 - beta and
+     * t = ct0 with |t| < gamma2 (what signing's rejection checks guarantee). Covers the
+     * (a0 == -gamma2 and a1 != 0) term, which [decomposeAndHintsMatchTheDefinition] compares
+     * against itself.
+     */
+    @Test
+    fun makeHintMatchesAlgorithm39() {
+        val q = MlDsaPoly.Q
+        val n = MlDsaPoly.N
+        val gamma2 = (q - 1) / 88
+        val beta = 78
+        val random = Random(204)
+        val cases = mutableListOf<Pair<Int, Int>>()
+        // Edges: every high part, the extreme low parts, and the t that lands on -gamma2 exactly.
+        for (r1 in 0..43) {
+            for (r0 in listOf(-(gamma2 - beta - 1), -100, -1, 0, 1, 100, gamma2 - beta - 1)) {
+                val v = (r1 * 2 * gamma2 + r0 + q) % q
+                if (abs(decompose(v).second) >= gamma2 - beta) continue
+                for (t in listOf(-(gamma2 - 1), -gamma2 - r0, -gamma2 - r0 + 1, -gamma2 - r0 - 1, -1, 0, 1, gamma2 - r0, gamma2 - r0 + 1, gamma2 - 1)) {
+                    if (t > -gamma2 && t < gamma2) cases.add(v to t)
+                }
+            }
+        }
+        while (cases.size % n != 0 || cases.size < 40 * n) {
+            val v = random.nextInt(q)
+            if (abs(decompose(v).second) < gamma2 - beta) cases.add(v to random.nextInt(-(gamma2 - 1), gamma2))
+        }
+        val a0 = IntArray(n)
+        val a1 = IntArray(n)
+        val h = IntArray(n)
+        var hintsOnMinusGamma2 = 0
+        for (chunk in cases.chunked(n)) {
+            for (i in 0 until n) {
+                val (v, t) = chunk[i % chunk.size]
+                val (r1, r0) = decompose(v)
+                a1[i] = r1
+                a0[i] = r0 + t
+                if (a0[i] == -gamma2 && r1 != 0) hintsOnMinusGamma2++
+            }
+            MlDsaPoly.makeHint88(h, a0, a1)
+            for (i in 0 until n) {
+                val (v, t) = chunk[i % chunk.size]
+                val expected = if (highBits(((v + t) % q + q) % q) != highBits(v)) 1 else 0
+                assertEquals(expected, h[i], "MakeHint(t = $t, v = $v)")
+            }
+        }
+        assertTrue(hintsOnMinusGamma2 > 0, "the a0 == -gamma2 case is covered")
+    }
+
+    /** A signature's hint section (omega index bytes, then the K running counts) from [counts] and [indices]. */
+    private fun hintSection(
+        indices: List<Int>,
+        counts: List<Int>,
+    ): ByteArray {
+        val omega = 80
+        val section = ByteArray(omega + 4)
+        for ((i, idx) in indices.withIndex()) section[i] = idx.toByte()
+        for ((i, c) in counts.withIndex()) section[omega + i] = c.toByte()
+        return section
+    }
+
+    private fun unpack(section: ByteArray): Array<IntArray>? {
+        val h = Array(4) { IntArray(MlDsaPoly.N) }
+        return if (MlDsa44.unpackHints(h, section, 0)) h else null
+    }
+
+    @Test
+    fun hintDecodingIsCanonical() {
+        // The canonical encoding of h[0][9] = h[2][9] = 1: indices [9, 9], counts [1, 1, 2, 2].
+        val canonical = unpack(hintSection(listOf(9, 9), listOf(1, 1, 2, 2)))
+        assertTrue(canonical != null)
+        assertEquals(1, canonical[0][9])
+        assertEquals(1, canonical[2][9])
+        assertEquals(2, canonical.sumOf { it.sum() })
+        // Counts [1, 0, 1, 1] with indices [9]: a count that goes down. Without the end < k
+        // check it decodes to the same hints, a second encoding of one signature.
+        assertEquals(null, unpack(hintSection(listOf(9), listOf(1, 0, 1, 1))), "count goes down")
+        // A count past omega would read beyond the index bytes.
+        assertEquals(null, unpack(hintSection(listOf(1), listOf(1, 1, 1, 81))), "count past omega")
+        assertEquals(null, unpack(hintSection(listOf(1), listOf(1, 1, 1, 255))), "count past omega")
+        // A non-zero unused index byte.
+        assertEquals(null, unpack(hintSection(listOf(1, 0, 7), listOf(1, 1, 1, 1))), "non-zero padding")
+        assertEquals(null, unpack(hintSection((0 until 80).toList().map { if (it == 79) 5 else 0 }, listOf(0, 0, 0, 0))), "padding at the end")
+        // Indices not strictly increasing within one polynomial.
+        assertEquals(null, unpack(hintSection(listOf(5, 5), listOf(2, 2, 2, 2))), "repeated index")
+        assertEquals(null, unpack(hintSection(listOf(6, 5), listOf(2, 2, 2, 2))), "decreasing index")
+        // But increasing across polynomials may restart, and omega hints in all is allowed.
+        assertTrue(unpack(hintSection(listOf(6, 5), listOf(1, 2, 2, 2))) != null)
+        val full = unpack(hintSection((0 until 80).map { it % 20 }, listOf(20, 40, 60, 80)))
+        assertTrue(full != null)
+        assertEquals(80, full.sumOf { it.sum() })
+        assertTrue(unpack(hintSection(emptyList(), listOf(0, 0, 0, 0))) != null)
     }
 }
