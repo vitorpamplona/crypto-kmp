@@ -92,14 +92,21 @@ internal class Keccak(
                 keccakF(state)
                 offset = 0
             }
-            out[i] = (state[offset ushr 3] ushr ((offset and 7) shl 3)).toByte()
-            offset++
-            i++
+                out[i] = (state[offset ushr 3] ushr ((offset and 7) shl 3)).toByte()
+                offset++
+                i++
         }
     }
 
-    fun squeeze(length: Int): ByteArray = ByteArray(length).also { squeeze(it) }
+    fun squeeze(length: Int): ByteArray {
+        require(length >= 0) { "output length must not be negative" }
+        return ByteArray(length).also { squeeze(it) }
+    }
 
+    /**
+     * Back to the empty input, and a wipe: Keccak-f[1600] is a permutation, so the state left
+     * after a secret input of less than a block gives that input back. Zeroes all 25 lanes.
+     */
     fun reset() {
         state.fill(0)
         offset = 0

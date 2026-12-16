@@ -24,9 +24,10 @@ import com.vitorpamplona.crypto.mlkem.MlKemPoly.N
 import com.vitorpamplona.crypto.mlkem.MlKemPoly.POLY_BYTES
 import com.vitorpamplona.crypto.mlkem.MlKemPoly.Q
 import com.vitorpamplona.crypto.random.RandomInstance
+import com.vitorpamplona.crypto.sha3.SHA3_512_RATE
 import com.vitorpamplona.crypto.sha3.Shake
+import com.vitorpamplona.crypto.sha3.sha3
 import com.vitorpamplona.crypto.sha3.sha3256
-import com.vitorpamplona.crypto.sha3.sha3512
 
 /**
  * FIPS 203 ML-KEM-768: k = 3, eta1 = eta2 = 2, du = 10, dv = 4. Keys and ciphertexts are the
@@ -55,63 +56,72 @@ public object MlKem768 {
     public fun generateKeyPair(): MlKemKeyPair = keyPairFromSeed(RandomInstance.bytes(SEED_SIZE))
 
     /** ML-KEM.KeyGen_internal(d, z) for the 64-byte [seed] = d || z. */
-    public fun keyPairFromSeed(seed: ByteArray): MlKemKeyPair {
+    public fun keyPairFromSeed(seed: ByteArray): MlKemKeyPair = keyGen(seed).keyPair
+
+    /** A key pair and the matrix A its key generation expanded (public: it comes from rho). */
+    internal class KeyGenResult(
+        val keyPair: MlKemKeyPair,
+        val a: Array<Array<IntArray>>,
+    )
+
+    /** ML-KEM.KeyGen_internal, also handing back A. */
+    internal fun keyGen(seed: ByteArray): KeyGenResult {
         require(seed.size == SEED_SIZE) { "ML-KEM seed must be 64 bytes" }
         val d = seed.copyOfRange(0, 32)
-        val z = seed.copyOfRange(32, 64)
-
-        // (rho, sigma) = G(d || k)
-        val g = sha3512(d + byteArrayOf(K.toByte()))
-        val rho = g.copyOfRange(0, 32)
-        val sigma = g.copyOfRange(32, 64)
-
-        val a = matrix(rho, transposed = false)
         val s = Array(K) { IntArray(N) }
         val e = Array(K) { IntArray(N) }
-        for (i in 0 until K) MlKemPoly.getNoiseEta2(s[i], sigma, i)
-        for (i in 0 until K) MlKemPoly.getNoiseEta2(e[i], sigma, K + i)
-        for (i in 0 until K) MlKemPoly.ntt(s[i])
-        for (i in 0 until K) MlKemPoly.ntt(e[i])
-
-        val ek = ByteArray(ENCAPSULATION_KEY_SIZE)
         val t = IntArray(N)
-        for (i in 0 until K) {
-            MlKemPoly.vecBaseMulAcc(t, a[i], s)
-            MlKemPoly.toMont(t)
-            MlKemPoly.add(t, e[i])
-            MlKemPoly.reduce(t)
-            MlKemPoly.toBytes(ek, i * POLY_BYTES, t)
+        var g = ByteArray(0)
+        var sigma = ByteArray(0)
+        try {
+            // (rho, sigma) = G(d || k)
+            g = sha3(SHA3_512_RATE, 64, d, byteArrayOf(K.toByte()))
+            val rho = g.copyOfRange(0, 32)
+            sigma = g.copyOfRange(32, 64)
+
+            val a = matrix(rho, transposed = false)
+            for (i in 0 until K) MlKemPoly.getNoiseEta2(s[i], sigma, i)
+            for (i in 0 until K) MlKemPoly.getNoiseEta2(e[i], sigma, K + i)
+            for (i in 0 until K) MlKemPoly.ntt(s[i])
+            for (i in 0 until K) MlKemPoly.ntt(e[i])
+
+            val ek = ByteArray(ENCAPSULATION_KEY_SIZE)
+            for (i in 0 until K) {
+                MlKemPoly.vecBaseMulAcc(t, a[i], s)
+                MlKemPoly.toMont(t)
+                MlKemPoly.add(t, e[i])
+                MlKemPoly.reduce(t)
+                MlKemPoly.toBytes(ek, i * POLY_BYTES, t)
+            }
+            rho.copyInto(ek, POLYVEC_BYTES)
+
+            val dk = ByteArray(DECAPSULATION_KEY_SIZE)
+            for (i in 0 until K) MlKemPoly.toBytes(dk, i * POLY_BYTES, s[i])
+            ek.copyInto(dk, POLYVEC_BYTES)
+            sha3256(ek).copyInto(dk, POLYVEC_BYTES + ENCAPSULATION_KEY_SIZE)
+            seed.copyInto(dk, POLYVEC_BYTES + ENCAPSULATION_KEY_SIZE + 32, 32, 64)
+            return KeyGenResult(MlKemKeyPair(ek, dk, seed.copyOf()), a)
+        } finally {
+            for (p in s) p.fill(0)
+            for (p in e) p.fill(0)
+            t.fill(0)
+            sigma.fill(0)
+            d.fill(0)
+            g.fill(0)
         }
-        rho.copyInto(ek, POLYVEC_BYTES)
-
-        val dk = ByteArray(DECAPSULATION_KEY_SIZE)
-        for (i in 0 until K) MlKemPoly.toBytes(dk, i * POLY_BYTES, s[i])
-        ek.copyInto(dk, POLYVEC_BYTES)
-        sha3256(ek).copyInto(dk, POLYVEC_BYTES + ENCAPSULATION_KEY_SIZE)
-        z.copyInto(dk, POLYVEC_BYTES + ENCAPSULATION_KEY_SIZE + 32)
-
-        for (p in s) p.fill(0)
-        for (p in e) p.fill(0)
-        t.fill(0)
-        sigma.fill(0)
-        d.fill(0)
-        g.fill(0)
-        return MlKemKeyPair(ek, dk, seed.copyOf())
     }
 
     /**
      * True when [encapsulationKey] passes FIPS 203 §7.2: 1,184 bytes whose twelve-bit
-     * coefficients all decode below q.
+     * coefficients all decode below q. (ByteDecode_12 does not reduce, so re-encoding gives the
+     * same bytes back; the modulus check is the whole test.)
      */
     public fun isValidEncapsulationKey(encapsulationKey: ByteArray): Boolean {
         if (encapsulationKey.size != ENCAPSULATION_KEY_SIZE) return false
         val p = IntArray(N)
-        val back = ByteArray(POLY_BYTES)
         for (i in 0 until K) {
             MlKemPoly.fromBytes(p, encapsulationKey, i * POLY_BYTES)
             for (c in p) if (c >= Q) return false
-            MlKemPoly.toBytes(back, 0, p)
-            for (j in 0 until POLY_BYTES) if (back[j] != encapsulationKey[i * POLY_BYTES + j]) return false
         }
         return true
     }
@@ -136,14 +146,16 @@ public object MlKem768 {
     ): MlKemEncapsulation {
         require(randomness.size == ENCAPSULATION_RANDOMNESS_SIZE) { "ML-KEM randomness must be 32 bytes" }
         require(isValidEncapsulationKey(encapsulationKey)) { "invalid ML-KEM-768 encapsulation key" }
-        // (K, r) = G(m || H(ek))
-        val g = sha3512(randomness + sha3256(encapsulationKey))
-        val key = g.copyOfRange(0, 32)
+        // (K, r) = G(m || H(ek)), hashed in pieces: no copy of m to wipe.
+        val g = sha3(SHA3_512_RATE, 64, randomness, sha3256(encapsulationKey))
         val r = g.copyOfRange(32, 64)
-        val ct = encrypt(encapsulationKey, randomness, r)
-        r.fill(0)
-        g.fill(0)
-        return MlKemEncapsulation(key, ct)
+        try {
+            val ct = encrypt(encapsulationKey, randomness, r)
+            return MlKemEncapsulation(g.copyOfRange(0, 32), ct)
+        } finally {
+            r.fill(0)
+            g.fill(0)
+        }
     }
 
     /**
@@ -157,36 +169,56 @@ public object MlKem768 {
     ): ByteArray {
         require(ciphertext.size == CIPHERTEXT_SIZE) { "ML-KEM-768 ciphertext must be 1088 bytes" }
         require(isValidDecapsulationKey(decapsulationKey)) { "invalid ML-KEM-768 decapsulation key" }
-        val ek = decapsulationKey.copyOfRange(POLYVEC_BYTES, POLYVEC_BYTES + ENCAPSULATION_KEY_SIZE)
-        val h = decapsulationKey.copyOfRange(POLYVEC_BYTES + ENCAPSULATION_KEY_SIZE, POLYVEC_BYTES + ENCAPSULATION_KEY_SIZE + 32)
-        val z = decapsulationKey.copyOfRange(POLYVEC_BYTES + ENCAPSULATION_KEY_SIZE + 32, DECAPSULATION_KEY_SIZE)
+        val rho = decapsulationKey.copyOfRange(POLYVEC_BYTES + POLYVEC_BYTES, POLYVEC_BYTES + ENCAPSULATION_KEY_SIZE)
+        return decapsulateChecked(decapsulationKey, ciphertext, matrix(rho, transposed = true))
+    }
 
-        val m = decrypt(decapsulationKey, ciphertext)
-        val g = sha3512(m + h)
-        val key = g.copyOfRange(0, 32)
-        val r = g.copyOfRange(32, 64)
-        val rejected =
-            Shake
-                .shake256()
-                .update(z)
-                .update(ciphertext)
-                .squeeze(32)
-        val again = encrypt(ek, m, r)
+    /** Decaps_internal for a well-formed [dk] and [ciphertext], with A^T of its ek as [at]. */
+    private fun decapsulateChecked(
+        dk: ByteArray,
+        ciphertext: ByteArray,
+        at: Array<Array<IntArray>>,
+    ): ByteArray {
+        val hOffset = POLYVEC_BYTES + ENCAPSULATION_KEY_SIZE
+        val h = dk.copyOfRange(hOffset, hOffset + 32)
+        val t = Array(K) { IntArray(N).also { p -> MlKemPoly.fromBytes(p, dk, POLYVEC_BYTES + it * POLY_BYTES) } }
 
-        // Constant-time compare and select: key if the ciphertexts match, else rejected.
-        var diff = 0
-        for (i in 0 until CIPHERTEXT_SIZE) diff = diff or (again[i].toInt() xor ciphertext[i].toInt())
-        // diff in [0, 255]; mask is all ones when diff != 0.
-        val mask = -((diff or -diff) ushr 31)
-        for (i in 0 until 32) {
-            key[i] = (key[i].toInt() xor (mask and (key[i].toInt() xor rejected[i].toInt()))).toByte()
+        val m = decrypt(dk, ciphertext)
+        var g = ByteArray(0)
+        var r = ByteArray(0)
+        var rejected = ByteArray(0)
+        var again = ByteArray(0)
+        try {
+            g = sha3(SHA3_512_RATE, 64, m, h)
+            val key = g.copyOfRange(0, 32)
+            r = g.copyOfRange(32, 64)
+            // J(z || c), read from the key in place; the sponge is wiped since it held z.
+            val j = Shake.shake256()
+            try {
+                rejected = j.update(dk, hOffset + 32, 32).update(ciphertext).squeeze(32)
+            } finally {
+                j.reset()
+            }
+            // c' reveals m' for a tampered c, so it is wiped like m'.
+            again = encrypt(t, at, m, r)
+
+            // Constant-time compare and select: key if the ciphertexts match, else rejected.
+            var diff = 0
+            for (i in 0 until CIPHERTEXT_SIZE) diff = diff or (again[i].toInt() xor ciphertext[i].toInt())
+            // The bytes are sign-extended, so diff is in [-128, 127], zero exactly when every byte
+            // matched; for any non-zero diff, diff or -diff has its top bit set, so mask is all ones.
+            val mask = -((diff or -diff) ushr 31)
+            for (i in 0 until 32) {
+                key[i] = (key[i].toInt() xor (mask and (key[i].toInt() xor rejected[i].toInt()))).toByte()
+            }
+            return key
+        } finally {
+            m.fill(0)
+            g.fill(0)
+            r.fill(0)
+            rejected.fill(0)
+            again.fill(0)
         }
-        m.fill(0)
-        g.fill(0)
-        r.fill(0)
-        z.fill(0)
-        rejected.fill(0)
-        return key
     }
 
     /** FIPS 203 §7.3's decapsulation-key check: its length and its embedded H(ek). */
@@ -217,42 +249,53 @@ public object MlKem768 {
     ): ByteArray {
         val t = Array(K) { IntArray(N).also { p -> MlKemPoly.fromBytes(p, ek, it * POLY_BYTES) } }
         val rho = ek.copyOfRange(POLYVEC_BYTES, POLYVEC_BYTES + 32)
-        val at = matrix(rho, transposed = true)
+        return encrypt(t, matrix(rho, transposed = true), m, coins)
+    }
 
+    /** K-PKE.Encrypt with ek's t-hat and A^T already decoded and expanded. */
+    private fun encrypt(
+        t: Array<IntArray>,
+        at: Array<Array<IntArray>>,
+        m: ByteArray,
+        coins: ByteArray,
+    ): ByteArray {
         val k = IntArray(N)
-        MlKemPoly.fromMsg(k, m)
         val sp = Array(K) { IntArray(N) }
         val ep = Array(K) { IntArray(N) }
         val epp = IntArray(N)
-        for (i in 0 until K) MlKemPoly.getNoiseEta2(sp[i], coins, i)
-        for (i in 0 until K) MlKemPoly.getNoiseEta2(ep[i], coins, K + i)
-        MlKemPoly.getNoiseEta2(epp, coins, 2 * K)
-        for (i in 0 until K) MlKemPoly.ntt(sp[i])
-
         val b = Array(K) { IntArray(N) }
-        for (i in 0 until K) MlKemPoly.vecBaseMulAcc(b[i], at[i], sp)
         val v = IntArray(N)
-        MlKemPoly.vecBaseMulAcc(v, t, sp)
+        try {
+            MlKemPoly.fromMsg(k, m)
+            for (i in 0 until K) MlKemPoly.getNoiseEta2(sp[i], coins, i)
+            for (i in 0 until K) MlKemPoly.getNoiseEta2(ep[i], coins, K + i)
+            MlKemPoly.getNoiseEta2(epp, coins, 2 * K)
+            for (i in 0 until K) MlKemPoly.ntt(sp[i])
 
-        for (i in 0 until K) MlKemPoly.invNttToMont(b[i])
-        MlKemPoly.invNttToMont(v)
+            for (i in 0 until K) MlKemPoly.vecBaseMulAcc(b[i], at[i], sp)
+            MlKemPoly.vecBaseMulAcc(v, t, sp)
 
-        for (i in 0 until K) MlKemPoly.add(b[i], ep[i])
-        MlKemPoly.add(v, epp)
-        MlKemPoly.add(v, k)
-        for (i in 0 until K) MlKemPoly.reduce(b[i])
-        MlKemPoly.reduce(v)
+            for (i in 0 until K) MlKemPoly.invNttToMont(b[i])
+            MlKemPoly.invNttToMont(v)
 
-        val ct = ByteArray(CIPHERTEXT_SIZE)
-        for (i in 0 until K) MlKemPoly.compress10(ct, i * 320, b[i])
-        MlKemPoly.compress4(ct, POLYVEC_COMPRESSED_BYTES, v)
+            for (i in 0 until K) MlKemPoly.add(b[i], ep[i])
+            MlKemPoly.add(v, epp)
+            MlKemPoly.add(v, k)
+            for (i in 0 until K) MlKemPoly.reduce(b[i])
+            MlKemPoly.reduce(v)
 
-        for (p in sp) p.fill(0)
-        for (p in ep) p.fill(0)
-        epp.fill(0)
-        k.fill(0)
-        v.fill(0)
-        return ct
+            val ct = ByteArray(CIPHERTEXT_SIZE)
+            for (i in 0 until K) MlKemPoly.compress10(ct, i * 320, b[i])
+            MlKemPoly.compress4(ct, POLYVEC_COMPRESSED_BYTES, v)
+            return ct
+        } finally {
+            for (p in sp) p.fill(0)
+            for (p in ep) p.fill(0)
+            for (p in b) p.fill(0)
+            epp.fill(0)
+            k.fill(0)
+            v.fill(0)
+        }
     }
 
     /** K-PKE.Decrypt(dk_PKE, c), reading dk_PKE from the first 1,152 bytes of [dk]. */

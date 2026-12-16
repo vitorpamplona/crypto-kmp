@@ -68,13 +68,18 @@ public object MlDsa44 {
     /** ML-DSA.KeyGen_internal(xi) for the 32-byte [seed] xi. */
     public fun keyPairFromSeed(seed: ByteArray): MlDsaKeyPair {
         require(seed.size == SEED_SIZE) { "ML-DSA seed must be 32 bytes" }
+        // (rho, rho', K) = H(xi || k || l); the sponge held xi, so it is wiped.
+        val h = Shake.shake256()
         val expanded =
-            Shake
-                .shake256()
-                .update(seed)
-                .update(K)
-                .update(L)
-                .squeeze(128)
+            try {
+                h
+                    .update(seed)
+                    .update(K)
+                    .update(L)
+                    .squeeze(128)
+            } finally {
+                h.reset()
+            }
         val rho = expanded.copyOfRange(0, 32)
         val rhoPrime = expanded.copyOfRange(32, 96)
         val key = expanded.copyOfRange(96, 128)
@@ -106,20 +111,26 @@ public object MlDsa44 {
         rho.copyInto(sk, 0)
         key.copyInto(sk, 32)
         tr.copyInto(sk, 64)
+        // One scratch polynomial for the shifted s1, s2 and t0, wiped with the rest.
+        val packed = IntArray(N)
         var off = 128
         for (i in 0 until L) {
-            MlDsaPoly.packBits(sk, off, IntArray(N) { ETA - s1[i][it] }, 3)
+            for (j in 0 until N) packed[j] = ETA - s1[i][j]
+            MlDsaPoly.packBits(sk, off, packed, 3)
             off += ETA_BYTES
         }
         for (i in 0 until K) {
-            MlDsaPoly.packBits(sk, off, IntArray(N) { ETA - s2[i][it] }, 3)
+            for (j in 0 until N) packed[j] = ETA - s2[i][j]
+            MlDsaPoly.packBits(sk, off, packed, 3)
             off += ETA_BYTES
         }
         for (i in 0 until K) {
-            MlDsaPoly.packBits(sk, off, IntArray(N) { (1 shl (D - 1)) - t0[i][it] }, 13)
+            for (j in 0 until N) packed[j] = (1 shl (D - 1)) - t0[i][j]
+            MlDsaPoly.packBits(sk, off, packed, 13)
             off += T0_BYTES
         }
 
+        packed.fill(0)
         rhoPrime.fill(0)
         key.fill(0)
         t.fill(0)
@@ -142,6 +153,7 @@ public object MlDsa44 {
         deterministic: Boolean = false,
     ): ByteArray {
         require(context.size <= MAX_CONTEXT_SIZE) { "ML-DSA context must be at most 255 bytes" }
+        require(privateKey.size == PRIVATE_KEY_SIZE) { "ML-DSA-44 private key must be 2560 bytes" }
         val rnd = if (deterministic) ByteArray(32) else RandomInstance.bytes(32)
         try {
             return signInternal(privateKey, messagePrime(message, context), rnd)
@@ -195,43 +207,50 @@ public object MlDsa44 {
         val s1 = Array(L) { IntArray(N) }
         val s2 = Array(K) { IntArray(N) }
         val t0 = Array(K) { IntArray(N) }
-        var off = 128
-        for (i in 0 until L) {
-            unpackEta(s1[i], privateKey, off)
-            off += ETA_BYTES
-        }
-        for (i in 0 until K) {
-            unpackEta(s2[i], privateKey, off)
-            off += ETA_BYTES
-        }
-        for (i in 0 until K) {
-            MlDsaPoly.unpackBits(t0[i], privateKey, off, 13)
-            for (j in 0 until N) t0[i][j] = (1 shl (D - 1)) - t0[i][j]
-            off += T0_BYTES
-        }
-        val rhoPrime =
-            Shake
-                .shake256()
-                .update(privateKey, 32, 32)
-                .update(rnd)
-                .update(mu)
-                .squeeze(64)
-
-        val a = expandA(rho)
-        for (p in s1) MlDsaPoly.ntt(p)
-        for (p in s2) MlDsaPoly.ntt(p)
-        for (p in t0) MlDsaPoly.ntt(p)
-
+        val rhoPrime = ByteArray(64)
         val y = Array(L) { IntArray(N) }
         val z = Array(L) { IntArray(N) }
         val w1 = Array(K) { IntArray(N) }
         val w0 = Array(K) { IntArray(N) }
         val h = Array(K) { IntArray(N) }
         val cp = IntArray(N)
-        val sig = ByteArray(SIGNATURE_SIZE)
         val w1Packed = ByteArray(K * W1_BYTES)
-        var nonce = 0
+        // Everything secret is unpacked inside the try, so a malformed key that fails a
+        // require halfway still has its partial s1 and s2 wiped.
         try {
+            var off = 128
+            for (i in 0 until L) {
+                unpackEta(s1[i], privateKey, off)
+                off += ETA_BYTES
+            }
+            for (i in 0 until K) {
+                unpackEta(s2[i], privateKey, off)
+                off += ETA_BYTES
+            }
+            for (i in 0 until K) {
+                MlDsaPoly.unpackBits(t0[i], privateKey, off, 13)
+                for (j in 0 until N) t0[i][j] = (1 shl (D - 1)) - t0[i][j]
+                off += T0_BYTES
+            }
+            // rho'' = H(K || rnd || mu, 64); the sponge held K, so it is wiped.
+            val hp = Shake.shake256()
+            try {
+                hp
+                    .update(privateKey, 32, 32)
+                    .update(rnd)
+                    .update(mu)
+                    .squeeze(rhoPrime)
+            } finally {
+                hp.reset()
+            }
+
+            val a = expandA(rho)
+            for (p in s1) MlDsaPoly.ntt(p)
+            for (p in s2) MlDsaPoly.ntt(p)
+            for (p in t0) MlDsaPoly.ntt(p)
+
+            val sig = ByteArray(SIGNATURE_SIZE)
+            var nonce = 0
             while (true) {
                 for (i in 0 until L) expandMask(y[i], rhoPrime, L * nonce + i)
                 nonce++
@@ -292,7 +311,9 @@ public object MlDsa44 {
 
                 cTilde.copyInto(sig, 0)
                 for (i in 0 until L) {
-                    MlDsaPoly.packBits(sig, CTILDE_BYTES + i * Z_BYTES, IntArray(N) { GAMMA1 - z[i][it] }, 18)
+                    // z is the signature from here on: shift it in place for packing.
+                    for (j in 0 until N) z[i][j] = GAMMA1 - z[i][j]
+                    MlDsaPoly.packBits(sig, CTILDE_BYTES + i * Z_BYTES, z[i], 18)
                 }
                 packHints(sig, CTILDE_BYTES + L * Z_BYTES, h)
                 return sig
@@ -305,6 +326,10 @@ public object MlDsa44 {
             for (p in y) p.fill(0)
             for (p in z) p.fill(0)
             for (p in w0) p.fill(0)
+            for (p in w1) p.fill(0)
+            for (p in h) p.fill(0)
+            cp.fill(0)
+            w1Packed.fill(0)
         }
     }
 
@@ -383,16 +408,20 @@ public object MlDsa44 {
         rhoPrime: ByteArray,
         kappa: Int,
     ) {
-        val buf =
-            Shake
-                .shake256()
+        val xof = Shake.shake256()
+        val buf = ByteArray(Z_BYTES)
+        try {
+            xof
                 .update(rhoPrime)
                 .update(kappa and 0xFF)
                 .update(kappa ushr 8)
-                .squeeze(Z_BYTES)
-        MlDsaPoly.unpackBits(y, buf, 0, 18)
-        for (j in 0 until N) y[j] = GAMMA1 - y[j]
-        buf.fill(0)
+                .squeeze(buf)
+            MlDsaPoly.unpackBits(y, buf, 0, 18)
+            for (j in 0 until N) y[j] = GAMMA1 - y[j]
+        } finally {
+            xof.reset()
+            buf.fill(0)
+        }
     }
 
     /** s = eta - BitUnpack(3 bits). A 3-bit value above 2 * eta is not a valid key. */

@@ -23,8 +23,9 @@ package com.vitorpamplona.crypto.xwing
 import com.vitorpamplona.crypto.curve25519.X25519
 import com.vitorpamplona.crypto.mlkem.MlKem768
 import com.vitorpamplona.crypto.random.RandomInstance
+import com.vitorpamplona.crypto.sha3.SHA3_256_RATE
 import com.vitorpamplona.crypto.sha3.Shake
-import com.vitorpamplona.crypto.sha3.sha3256
+import com.vitorpamplona.crypto.sha3.sha3
 
 /**
  * X-Wing, the hybrid ML-KEM-768 + X25519 KEM of draft-connolly-cfrg-xwing-kem-06 (HPKE KEM id
@@ -50,27 +51,37 @@ public object XWing {
     // "\.//^\"
     private val LABEL = byteArrayOf(0x5c, 0x2e, 0x2f, 0x2f, 0x5e, 0x5c)
 
+    /** The two halves [privateKey] expands to; [wipe] clears the secret ones. */
     private class Expanded(
-        val mlkemDecapsulationKey: ByteArray,
-        val mlkemEncapsulationKey: ByteArray,
+        val mlkem: MlKem768.KeyGenResult,
         val x25519Private: ByteArray,
         val x25519Public: ByteArray,
     ) {
         fun wipe() {
-            mlkemDecapsulationKey.fill(0)
+            mlkem.keyPair.decapsulationKey.fill(0)
             x25519Private.fill(0)
         }
     }
 
     private fun expand(privateKey: ByteArray): Expanded {
         require(privateKey.size == PRIVATE_KEY_SIZE) { "X-Wing private key must be 32 bytes" }
-        val shake = Shake.shake256().update(privateKey)
-        val seed = shake.squeeze(MlKem768.SEED_SIZE)
-        val skX = shake.squeeze(32)
-        val kp = MlKem768.keyPairFromSeed(seed)
-        seed.fill(0)
-        kp.seed.fill(0)
-        return Expanded(kp.decapsulationKey, kp.encapsulationKey, skX, X25519.publicFromPrivate(skX))
+        // SHAKE256(sk, 96) = ML-KEM seed || X25519 key; the sponge held sk, so it is wiped.
+        val shake = Shake.shake256()
+        val seed = ByteArray(MlKem768.SEED_SIZE)
+        val skX = ByteArray(32)
+        try {
+            shake.update(privateKey).squeeze(seed)
+            shake.squeeze(skX)
+            val mlkem = MlKem768.keyGen(seed)
+            mlkem.keyPair.seed.fill(0)
+            return Expanded(mlkem, skX, X25519.publicFromPrivate(skX))
+        } catch (e: Throwable) {
+            skX.fill(0)
+            throw e
+        } finally {
+            shake.reset()
+            seed.fill(0)
+        }
     }
 
     /** A new key pair: 32 random bytes and the public key they expand to. */
@@ -82,10 +93,20 @@ public object XWing {
     /** The 1,216-byte public key of [privateKey]. */
     public fun publicKey(privateKey: ByteArray): ByteArray {
         val e = expand(privateKey)
-        val pk = e.mlkemEncapsulationKey + e.x25519Public
-        e.wipe()
-        return pk
+        try {
+            return e.mlkem.keyPair.encapsulationKey + e.x25519Public
+        } finally {
+            e.wipe()
+        }
     }
+
+    /**
+     * A fixed clamped X25519 scalar for [isValidPublicKey]. A clamped scalar is a multiple of
+     * the cofactor 8 and below 2^255, so it is never a multiple of 8 times the prime order of
+     * either the curve's or the twist's large subgroup: X25519(k, u) is zero exactly when u is a
+     * small-order point, whatever clamped k is used. No randomness is needed.
+     */
+    private val LOW_ORDER_PROBE = ByteArray(32).also { it[0] = 9 }
 
     /**
      * True when [publicKey] is 1,216 bytes, its ML-KEM half passes the FIPS 203 modulus check
@@ -95,11 +116,9 @@ public object XWing {
     public fun isValidPublicKey(publicKey: ByteArray): Boolean {
         if (publicKey.size != PUBLIC_KEY_SIZE) return false
         if (!MlKem768.isValidEncapsulationKey(publicKey.copyOfRange(0, MlKem768.ENCAPSULATION_KEY_SIZE))) return false
-        val probe = RandomInstance.bytes(32)
-        val ss = X25519.dhUnchecked(probe, publicKey.copyOfRange(MlKem768.ENCAPSULATION_KEY_SIZE, PUBLIC_KEY_SIZE))
+        val ss = X25519.dhUnchecked(LOW_ORDER_PROBE, publicKey.copyOfRange(MlKem768.ENCAPSULATION_KEY_SIZE, PUBLIC_KEY_SIZE))
         var acc = 0
         for (b in ss) acc = acc or b.toInt()
-        probe.fill(0)
         return acc != 0
     }
 
@@ -127,15 +146,20 @@ public object XWing {
         val pkX = publicKey.copyOfRange(MlKem768.ENCAPSULATION_KEY_SIZE, PUBLIC_KEY_SIZE)
         val m = randomness.copyOfRange(0, 32)
         val ekX = randomness.copyOfRange(32, 64)
-        val mlkem = MlKem768.encapsulate(pkM, m)
-        val ctX = X25519.publicFromPrivate(ekX)
-        val ssX = X25519.dhUnchecked(ekX, pkX)
-        val ss = combiner(mlkem.sharedSecret, ssX, ctX, pkX)
-        m.fill(0)
-        ekX.fill(0)
-        ssX.fill(0)
-        mlkem.sharedSecret.fill(0)
-        return XWingEncapsulation(ss, mlkem.ciphertext + ctX)
+        var ssM = ByteArray(0)
+        var ssX = ByteArray(0)
+        try {
+            val mlkem = MlKem768.encapsulate(pkM, m)
+            ssM = mlkem.sharedSecret
+            val ctX = X25519.publicFromPrivate(ekX)
+            ssX = X25519.dhUnchecked(ekX, pkX)
+            return XWingEncapsulation(combiner(ssM, ssX, ctX, pkX), mlkem.ciphertext + ctX)
+        } finally {
+            m.fill(0)
+            ekX.fill(0)
+            ssM.fill(0)
+            ssX.fill(0)
+        }
     }
 
     /** The shared secret [ciphertext] carries for [privateKey]. */
@@ -145,28 +169,28 @@ public object XWing {
     ): ByteArray {
         require(ciphertext.size == CIPHERTEXT_SIZE) { "X-Wing ciphertext must be 1120 bytes" }
         val e = expand(privateKey)
-        val ctM = ciphertext.copyOfRange(0, MlKem768.CIPHERTEXT_SIZE)
-        val ctX = ciphertext.copyOfRange(MlKem768.CIPHERTEXT_SIZE, CIPHERTEXT_SIZE)
-        val ssM = MlKem768.decapsulate(e.mlkemDecapsulationKey, ctM)
-        val ssX = X25519.dhUnchecked(e.x25519Private, ctX)
-        val ss = combiner(ssM, ssX, ctX, e.x25519Public)
-        e.wipe()
-        ssM.fill(0)
-        ssX.fill(0)
-        return ss
+        var ssM = ByteArray(0)
+        var ssX = ByteArray(0)
+        try {
+            val ctM = ciphertext.copyOfRange(0, MlKem768.CIPHERTEXT_SIZE)
+            val ctX = ciphertext.copyOfRange(MlKem768.CIPHERTEXT_SIZE, CIPHERTEXT_SIZE)
+            ssM = MlKem768.decapsulate(e.mlkem.keyPair.decapsulationKey, ctM)
+            ssX = X25519.dhUnchecked(e.x25519Private, ctX)
+            return combiner(ssM, ssX, ctX, e.x25519Public)
+        } finally {
+            e.wipe()
+            ssM.fill(0)
+            ssX.fill(0)
+        }
     }
 
+    /** SHA3-256(ss_M || ss_X || ct_X || pk_X || XWingLabel), absorbed in pieces, the sponge wiped. */
     private fun combiner(
         ssM: ByteArray,
         ssX: ByteArray,
         ctX: ByteArray,
         pkX: ByteArray,
-    ): ByteArray {
-        val input = ssM + ssX + ctX + pkX + LABEL
-        val out = sha3256(input)
-        input.fill(0)
-        return out
-    }
+    ): ByteArray = sha3(SHA3_256_RATE, 32, ssM, ssX, ctX, pkX, LABEL)
 }
 
 /** An X-Wing key pair: the 32-byte [privateKey] seed and its 1,216-byte [publicKey]. */

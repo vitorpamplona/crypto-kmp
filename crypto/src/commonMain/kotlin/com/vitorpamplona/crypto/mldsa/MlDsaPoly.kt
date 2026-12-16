@@ -219,32 +219,35 @@ internal object MlDsaPoly {
         rhoPrime: ByteArray,
         nonce: Int,
     ) {
-        val xof =
-            Shake
-                .shake256()
+        val xof = Shake.shake256()
+        val buf = ByteArray(136)
+        try {
+            xof
                 .update(rhoPrime)
                 .update(nonce and 0xFF)
                 .update(nonce ushr 8)
-        val buf = ByteArray(136)
-        var ctr = 0
-        while (ctr < N) {
-            xof.squeeze(buf)
-            var pos = 0
-            while (ctr < N && pos < buf.size) {
-                var t0 = buf[pos].toInt() and 0x0F
-                var t1 = (buf[pos].toInt() and 0xFF) ushr 4
-                pos++
-                if (t0 < 15) {
-                    t0 -= ((205 * t0) ushr 10) * 5
-                    a[ctr++] = 2 - t0
-                }
-                if (t1 < 15 && ctr < N) {
-                    t1 -= ((205 * t1) ushr 10) * 5
-                    a[ctr++] = 2 - t1
+            var ctr = 0
+            while (ctr < N) {
+                xof.squeeze(buf)
+                var pos = 0
+                while (ctr < N && pos < buf.size) {
+                    var t0 = buf[pos].toInt() and 0x0F
+                    var t1 = (buf[pos].toInt() and 0xFF) ushr 4
+                    pos++
+                    if (t0 < 15) {
+                        t0 -= ((205 * t0) ushr 10) * 5
+                        a[ctr++] = 2 - t0
+                    }
+                    if (t1 < 15 && ctr < N) {
+                        t1 -= ((205 * t1) ushr 10) * 5
+                        a[ctr++] = 2 - t1
+                    }
                 }
             }
+        } finally {
+            xof.reset()
+            buf.fill(0)
         }
-        buf.fill(0)
     }
 
     /** SampleInBall(c~): tau coefficients of +-1, the rest 0. c~ is public. */

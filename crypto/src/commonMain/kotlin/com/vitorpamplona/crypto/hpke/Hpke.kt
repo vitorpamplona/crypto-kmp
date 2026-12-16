@@ -201,11 +201,17 @@ public class Hpke(
         when (kem) {
             HpkeKem.DHKEM_X25519_HKDF_SHA256 -> {
                 val (skE, pkE) = if (ephemeral != null) deriveKeyPair(ephemeral) else X25519.generateKeyPair().let { it.privateKey to it.publicKey }
-                val dh = X25519.dh(skE, pkR)
-                val ss = extractAndExpand(dh, pkE + pkR)
-                dh.fill(0)
-                skE.fill(0)
-                ss to pkE
+                // dh throws for a low-order pkR: skE is wiped either way.
+                try {
+                    val dh = X25519.dh(skE, pkR)
+                    try {
+                        extractAndExpand(dh, pkE + pkR) to pkE
+                    } finally {
+                        dh.fill(0)
+                    }
+                } finally {
+                    skE.fill(0)
+                }
             }
 
             HpkeKem.XWING -> {
@@ -221,9 +227,11 @@ public class Hpke(
         when (kem) {
             HpkeKem.DHKEM_X25519_HKDF_SHA256 -> {
                 val dh = X25519.dh(skR, enc)
-                val ss = extractAndExpand(dh, enc + X25519.publicFromPrivate(skR))
-                dh.fill(0)
-                ss
+                try {
+                    extractAndExpand(dh, enc + X25519.publicFromPrivate(skR))
+                } finally {
+                    dh.fill(0)
+                }
             }
 
             HpkeKem.XWING -> {
@@ -299,6 +307,12 @@ public class Hpke(
  * An HPKE encryption context (RFC 9180 §5.2): seals or opens a sequence of messages, each with
  * the next nonce, and exports secrets. A sender's context only seals and a receiver's only
  * opens, by convention; both can export.
+ *
+ * Not thread-safe: [seal] and [open] read and advance one sequence number, so two threads
+ * sealing on the same context could encrypt two messages under the same nonce, which breaks
+ * the AEAD. Use one context per sender (or serialize the calls). An [HpkeAead.EXPORT_ONLY]
+ * context throws [IllegalArgumentException] on [seal] and [open], and so does a context whose
+ * sequence number is exhausted (RFC 9180's MessageLimitReachedError).
  */
 public class HpkeContext internal constructor(
     private val aead: HpkeAead,
@@ -308,12 +322,14 @@ public class HpkeContext internal constructor(
     private val suiteId: ByteArray,
     private val hkdf: Hkdf,
 ) {
-    private var sequence = 0L
+    /** The next message's sequence number; internal so tests can start near the limit. */
+    internal var sequence = 0L
 
     public fun seal(
         aad: ByteArray,
         plaintext: ByteArray,
     ): ByteArray {
+        require(aead != HpkeAead.EXPORT_ONLY) { "export-only HPKE context cannot seal" }
         val nonce = nextNonce()
         val ct =
             when (aead) {
@@ -334,6 +350,7 @@ public class HpkeContext internal constructor(
         aad: ByteArray,
         ciphertext: ByteArray,
     ): ByteArray? {
+        require(aead != HpkeAead.EXPORT_ONLY) { "export-only HPKE context cannot open" }
         val nonce = nextNonce()
         val pt =
             when (aead) {
@@ -355,6 +372,8 @@ public class HpkeContext internal constructor(
     }
 
     private fun nextNonce(): ByteArray {
+        // The counter must not wrap: a wrapped sequence number would reuse nonces.
+        require(sequence != Long.MAX_VALUE) { "HPKE message limit reached" }
         val nonce = baseNonce.copyOf()
         for (i in 0 until 8) {
             val idx = nonce.size - 1 - i

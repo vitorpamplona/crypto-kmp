@@ -21,43 +21,60 @@
 package com.vitorpamplona.crypto.sha3
 
 /** FIPS 202 SHA3-256 of [data]. */
-public fun sha3256(data: ByteArray): ByteArray =
-    Keccak(SHA3_256_RATE, SHA3_SUFFIX).run {
-        absorb(data)
-        squeeze(32)
-    }
+public fun sha3256(data: ByteArray): ByteArray = sha3(SHA3_256_RATE, 32, data)
 
 /** FIPS 202 SHA3-512 of [data]. */
-public fun sha3512(data: ByteArray): ByteArray =
-    Keccak(SHA3_512_RATE, SHA3_SUFFIX).run {
-        absorb(data)
-        squeeze(64)
-    }
+public fun sha3512(data: ByteArray): ByteArray = sha3(SHA3_512_RATE, 64, data)
 
 /** The first [outputLength] bytes of FIPS 202 SHAKE128 over [data]. */
 public fun shake128(
     data: ByteArray,
     outputLength: Int,
-): ByteArray =
-    Shake.shake128().run {
-        update(data)
-        squeeze(outputLength)
-    }
+): ByteArray = shake(SHAKE128_RATE, data, outputLength)
 
 /** The first [outputLength] bytes of FIPS 202 SHAKE256 over [data]. */
 public fun shake256(
     data: ByteArray,
     outputLength: Int,
-): ByteArray =
-    Shake.shake256().run {
-        update(data)
-        squeeze(outputLength)
+): ByteArray = shake(SHAKE256_RATE, data, outputLength)
+
+/**
+ * SHA-3 over the concatenation of [parts], without building it, the sponge wiped afterwards:
+ * for inputs that hold secrets (ML-KEM's G, X-Wing's combiner).
+ */
+internal fun sha3(
+    rate: Int,
+    outputLength: Int,
+    vararg parts: ByteArray,
+): ByteArray {
+    val sponge = Keccak(rate, SHA3_SUFFIX)
+    try {
+        for (p in parts) sponge.absorb(p)
+        return sponge.squeeze(outputLength)
+    } finally {
+        sponge.reset()
     }
+}
+
+private fun shake(
+    rate: Int,
+    data: ByteArray,
+    outputLength: Int,
+): ByteArray {
+    require(outputLength >= 0) { "SHAKE output length must not be negative" }
+    val sponge = Keccak(rate, SHAKE_SUFFIX)
+    try {
+        sponge.absorb(data)
+        return sponge.squeeze(outputLength)
+    } finally {
+        sponge.reset()
+    }
+}
 
 /**
  * A FIPS 202 SHAKE extendable-output function: [update] with the input, then [squeeze] as many
  * bytes as needed, over as many calls as needed (each call continues the stream). Updating after
- * the first squeeze throws [IllegalStateException].
+ * the first squeeze throws [IllegalStateException]; [reset] starts over and wipes the state.
  */
 public class Shake private constructor(
     rate: Int,
@@ -95,10 +112,18 @@ public class Shake private constructor(
         sponge.squeeze(out, offset, offset + length)
     }
 
-    /** The next [length] bytes of the stream. */
-    public fun squeeze(length: Int): ByteArray = ByteArray(length).also { squeeze(it) }
+    /** The next [length] bytes of the stream. Throws [IllegalArgumentException] for a negative [length]. */
+    public fun squeeze(length: Int): ByteArray {
+        require(length >= 0) { "SHAKE output length must not be negative" }
+        return ByteArray(length).also { squeeze(it) }
+    }
 
-    /** Back to the empty input, to hash something else. */
+    /**
+     * Back to the empty input, to hash something else, and the way to wipe this instance: it
+     * zeroes the sponge state. Call it (in a `finally`) once done with a secret input, since
+     * Keccak-f[1600] is a permutation and the state left after an input shorter than a block
+     * gives that input back.
+     */
     public fun reset() {
         sponge.reset()
     }

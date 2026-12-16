@@ -354,14 +354,15 @@ internal object MlKemPoly {
         seed: ByteArray,
         nonce: Int,
     ) {
-        val buf =
-            Shake
-                .shake256()
-                .update(seed)
-                .update(nonce)
-                .squeeze(2 * N / 4)
-        cbd2(r, buf)
-        buf.fill(0)
+        val prf = Shake.shake256()
+        val buf = ByteArray(2 * N / 4)
+        try {
+            prf.update(seed).update(nonce).squeeze(buf)
+            cbd2(r, buf)
+        } finally {
+            prf.reset()
+            buf.fill(0)
+        }
     }
 
     /** SampleNTT(rho || x || y) from SHAKE128, by rejection: public input only. */
