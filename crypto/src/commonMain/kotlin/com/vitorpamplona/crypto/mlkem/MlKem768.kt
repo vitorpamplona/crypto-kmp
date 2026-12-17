@@ -76,8 +76,8 @@ public object MlKem768 {
 
     /**
      * ML-KEM.KeyGen_internal(d, z) for the 64-byte [seed] = d || z, as a [DecapsulationKey]
-     * ready for many decapsulations: the A that key generation expands is kept, so nothing is
-     * parsed or expanded again.
+     * ready for many decapsulations: the A that key generation expands is kept (unless a
+     * platform backend is in use, which needs none), so nothing is parsed or expanded again.
      */
     public fun decapsulationKeyFromSeed(seed: ByteArray): DecapsulationKey = keyGen(seed)
 
@@ -114,8 +114,10 @@ public object MlKem768 {
 
             // The key holds what decoding its bytes would give: t-hat and s-hat are read back
             // from their encodings, so this key and a parsed one compute with the same values.
-            // A^T[i][j] = A[j][i]: the same polynomials, read the other way.
-            val at = Array(K) { i -> Array(K) { j -> a[j][i] } }
+            // A^T[i][j] = A[j][i]: the same polynomials, read the other way. Where a platform
+            // backend is in use it does the work, so A^T (9 KiB) is not kept: the Kotlin code
+            // expands it again only if it ever runs with this key.
+            val at = if (platformMlKem768 != null) null else Array(K) { i -> Array(K) { j -> a[j][i] } }
             val encapsulationKey = EncapsulationKey(ek, decodeT(ek), at, sha3256(ek), valid = true)
             val sBytes = ByteArray(POLYVEC_BYTES)
             try {

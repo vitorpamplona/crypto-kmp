@@ -230,12 +230,13 @@ public object XWing {
      * key that SHAKE256 of the 32-byte seed gives, and the [publicKey], made once so that each
      * [decapsulate] skips the expansion (a third of the byte-array call's time or more). It
      * holds about 16 KiB: 15 polynomials of 256 `Int`s and the 1,184-byte ML-KEM encapsulation
-     * key.
+     * key, 9 of those polynomials (A^T) fewer where the platform's ML-KEM is in use.
      *
      * It holds secrets: [wipe] (or [close], for `use { }`) zeroes the seed, the ML-KEM secret
-     * and the X25519 key, after which [decapsulate] and [toByteArray] throw
+     * and the X25519 key and drops (and, where the providers can, destroys) the platform's key
+     * objects for both halves, after which [decapsulate] and [toByteArray] throw
      * [IllegalStateException]. Decapsulations may run on several threads at once; [wipe] must
-     * not race them.
+     * not race them. Two keys are equal only when they are the same object.
      */
     public class PrivateKey internal constructor(
         private val seed: ByteArray,

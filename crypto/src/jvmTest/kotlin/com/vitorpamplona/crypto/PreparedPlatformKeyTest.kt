@@ -20,6 +20,9 @@
  */
 package com.vitorpamplona.crypto
 
+import com.vitorpamplona.crypto.curve25519.JcaX25519
+import com.vitorpamplona.crypto.curve25519.X25519
+import com.vitorpamplona.crypto.curve25519.X25519Backend
 import com.vitorpamplona.crypto.mldsa.JcaMlDsa44
 import com.vitorpamplona.crypto.mldsa.MlDsa44
 import com.vitorpamplona.crypto.mldsa.MlDsa44Backend
@@ -28,6 +31,7 @@ import com.vitorpamplona.crypto.mlkem.MlKem768
 import com.vitorpamplona.crypto.mlkem.MlKem768Backend
 import com.vitorpamplona.crypto.mlkem.MlKemEncapsulation
 import com.vitorpamplona.crypto.xwing.XWing
+import java.security.PrivateKey
 import java.security.Security
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -50,6 +54,7 @@ class PreparedPlatformKeyTest {
     /** A key over the bytes it was made from; [destroyed] once wiped. */
     internal class CountedKey(
         val bytes: ByteArray,
+        val private: Boolean = true,
     ) : PlatformKey {
         var destroyed = false
 
@@ -58,22 +63,30 @@ class PreparedPlatformKeyTest {
         }
     }
 
-    /** ML-KEM on the Kotlin code behind the backend interface, counting imports and calls. */
-    internal class CountingMlKem : MlKem768Backend {
+    /**
+     * ML-KEM on the Kotlin code behind the backend interface, counting imports and calls; with
+     * [fromSeed], it also takes X-Wing's seed-form keys.
+     */
+    internal class CountingMlKem(
+        private val fromSeed: Boolean = false,
+    ) : MlKem768Backend {
         var imports = 0
         var calls = 0
         val keys = mutableListOf<CountedKey>()
 
-        private fun import(bytes: ByteArray): PlatformKey {
+        private fun import(
+            bytes: ByteArray,
+            private: Boolean,
+        ): PlatformKey {
             imports++
-            return CountedKey(bytes.copyOf()).also { keys += it }
+            return CountedKey(bytes.copyOf(), private).also { keys += it }
         }
 
-        override fun encapsulationKey(encapsulationKey: ByteArray): PlatformKey = import(encapsulationKey)
+        override fun encapsulationKey(encapsulationKey: ByteArray): PlatformKey = import(encapsulationKey, private = false)
 
-        override fun decapsulationKey(decapsulationKey: ByteArray): PlatformKey = import(decapsulationKey)
+        override fun decapsulationKey(decapsulationKey: ByteArray): PlatformKey = import(decapsulationKey, private = true)
 
-        override fun decapsulationKeyFromSeed(seed: ByteArray): PlatformKey? = null
+        override fun decapsulationKeyFromSeed(seed: ByteArray): PlatformKey? = if (!fromSeed) null else import(KotlinOnly.run { MlKem768.decapsulationKeyFromSeed(seed).toByteArray() }, private = true)
 
         override fun encapsulationKeyFromSeed(seed: ByteArray): ByteArray? = null
 
@@ -94,9 +107,13 @@ class PreparedPlatformKeyTest {
         }
     }
 
-    /** ML-DSA on the Kotlin code behind the backend interface, counting imports and calls. */
+    /**
+     * ML-DSA on the Kotlin code behind the backend interface, counting imports and calls; with
+     * [failsToSign], every signature fails (returns null) as a JCA exception would.
+     */
     internal class CountingMlDsa(
         override val verifiesParsedKeys: Boolean = true,
+        private val failsToSign: Boolean = false,
     ) : MlDsa44Backend {
         var imports = 0
         var calls = 0
@@ -115,8 +132,9 @@ class PreparedPlatformKeyTest {
             key: PlatformKey,
             message: ByteArray,
             rnd: ByteArray,
-        ): ByteArray {
+        ): ByteArray? {
             calls++
+            if (failsToSign) return null
             // Deterministic signing only here: rnd all zero is what deterministic = true passes.
             assertTrue(rnd.all { it.toInt() == 0 })
             return KotlinOnly.run { MlDsa44.sign((key as CountedKey).bytes, message, deterministic = true) }
@@ -129,6 +147,34 @@ class PreparedPlatformKeyTest {
         ): Boolean {
             calls++
             return KotlinOnly.run { MlDsa44.verify((key as CountedKey).bytes, message, signature) }
+        }
+    }
+
+    /** X25519 on the Kotlin ladder behind the backend interface, counting imports. */
+    internal class CountingX25519 : X25519Backend {
+        val keys = mutableListOf<CountedKey>()
+
+        override fun privateKey(privateKey: ByteArray): PlatformKey = CountedKey(privateKey.copyOf()).also { keys += it }
+
+        override fun scalarMult(
+            key: PlatformKey,
+            publicKey: ByteArray,
+        ): ByteArray {
+            assertFalse((key as CountedKey).destroyed, "a destroyed key was used")
+            return KotlinOnly.run { X25519.dhUnchecked(key.bytes, publicKey) }
+        }
+    }
+
+    private fun <T> withX25519(
+        backend: X25519Backend?,
+        block: () -> T,
+    ): T {
+        val previous = JcaX25519.selected
+        JcaX25519.selected = backend
+        try {
+            return block()
+        } finally {
+            JcaX25519.selected = previous
         }
     }
 
@@ -304,5 +350,155 @@ class PreparedPlatformKeyTest {
                 sk.wipe()
             }
         }
+    }
+
+    @Test
+    fun theByteCallsDestroyThePrivateKeysTheyImport() {
+        val counting = CountingMlKem(fromSeed = true)
+        withMlKem(counting) {
+            val e = MlKem768.encapsulate(pair.encapsulationKey)
+            assertContentEquals(e.sharedSecret, MlKem768.decapsulate(pair.decapsulationKey, e.ciphertext))
+            // X-Wing's byte call takes its ML-KEM half from the seed.
+            val sk = ByteArray(XWing.PRIVATE_KEY_SIZE) { (it * 5).toByte() }
+            val ct = KotlinOnly.run { XWing.encapsulate(XWing.publicKey(sk)) }
+            assertContentEquals(KotlinOnly.run { XWing.decapsulate(sk, ct.ciphertext) }, XWing.decapsulate(sk, ct.ciphertext))
+        }
+        val private = counting.keys.filter { it.private }
+        assertEquals(2, private.size)
+        assertTrue(private.all { it.destroyed })
+
+        val dsa = CountingMlDsa()
+        val keys = KotlinOnly.run { MlDsa44.keyPairFromSeed(ByteArray(32) { (it * 3).toByte() }) }
+        withMlDsa(dsa) { MlDsa44.sign(keys.privateKey, ByteArray(9), deterministic = true) }
+        assertEquals(1, dsa.keys.size)
+        assertTrue(dsa.keys.single().destroyed)
+
+        val x = CountingX25519()
+        val k = ByteArray(32) { (it + 1).toByte() }
+        val u = X25519.publicFromPrivate(ByteArray(32) { (it + 2).toByte() })
+        withX25519(x) { assertContentEquals(KotlinOnly.run { X25519.dh(k, u) }, X25519.dh(k, u)) }
+        assertEquals(1, x.keys.size)
+        assertTrue(x.keys.single().destroyed)
+    }
+
+    @Test
+    fun aFailedPlatformSignatureImportsTheKeyOnce() {
+        val failing = CountingMlDsa(failsToSign = true)
+        val keys = KotlinOnly.run { MlDsa44.keyPairFromSeed(ByteArray(32) { (it * 7).toByte() }) }
+        withMlDsa(failing) {
+            val signature = MlDsa44.sign(keys.privateKey, ByteArray(12), deterministic = true)
+            assertContentEquals(KotlinOnly.run { MlDsa44.sign(keys.privateKey, ByteArray(12), deterministic = true) }, signature)
+        }
+        assertEquals(1, failing.imports)
+        assertEquals(1, failing.calls)
+    }
+
+    @Test
+    fun aPreparedXWingKeyKeepsItsX25519Handle() {
+        val x = CountingX25519()
+        withX25519(x) {
+            val sk = ByteArray(XWing.PRIVATE_KEY_SIZE) { (it + 3).toByte() }
+            val privateKey = XWing.PrivateKey.fromBytes(sk)
+            repeat(5) {
+                val e = KotlinOnly.run { XWing.encapsulate(privateKey.publicKey) }
+                assertContentEquals(e.sharedSecret, XWing.decapsulate(privateKey, e.ciphertext))
+            }
+            assertEquals(1, x.keys.size)
+            assertFalse(x.keys.single().destroyed)
+            privateKey.wipe()
+            assertTrue(x.keys.single().destroyed)
+        }
+    }
+
+    @Test
+    fun mlDsaKeysMakeTheirKotlinFormsOnlyWhenTheKotlinCodeRuns() {
+        val keys = KotlinOnly.run { MlDsa44.keyPairFromSeed(ByteArray(32) { (it * 11).toByte() }) }
+        val message = ByteArray(40) { it.toByte() }
+        val signature = KotlinOnly.run { MlDsa44.sign(keys.privateKey, message, deterministic = true) }
+        withMlDsa(CountingMlDsa()) {
+            val sk = MlDsa44.PrivateKey.fromBytes(keys.privateKey)
+            val pk = MlDsa44.PublicKey.fromBytes(keys.publicKey)
+            assertContentEquals(signature, MlDsa44.sign(sk, message, deterministic = true))
+            assertTrue(MlDsa44.verify(pk, message, signature))
+            // The backend did the work: no s1/s2/t0 or A-hat on the Kotlin side.
+            assertFalse(sk.secretsMade)
+            assertFalse(sk.aHatMade)
+            assertFalse(pk.aHatMade)
+            sk.wipe()
+            assertFalse(sk.secretsMade, "wipe() made nothing")
+        }
+        KotlinOnly.run {
+            val pk = MlDsa44.PublicKey.fromBytes(keys.publicKey)
+            // A hint count past omega (80) and a wrong size are rejected before A-hat is made.
+            val badHints = signature.copyOf().also { it[it.size - 1] = 81 }
+            assertFalse(MlDsa44.verify(pk, message, badHints))
+            assertFalse(MlDsa44.verify(pk, message, signature.copyOf(signature.size - 1)))
+            assertFalse(MlDsa44.verify(keys.publicKey, message, signature.copyOf(signature.size + 1)))
+            assertFalse(pk.aHatMade)
+            assertTrue(MlDsa44.verify(pk, message, signature))
+            assertTrue(pk.aHatMade)
+
+            val sk = MlDsa44.PrivateKey.fromBytes(keys.privateKey)
+            assertFalse(sk.secretsMade)
+            assertContentEquals(signature, MlDsa44.sign(sk, message, deterministic = true))
+            assertTrue(sk.secretsMade)
+            val s1 = sk.liveS1()
+            val t0 = sk.t0Hat
+            assertTrue(s1.any { p -> p.any { it != 0 } })
+            sk.wipe()
+            assertTrue(s1.all { p -> p.all { it == 0 } } && t0.all { p -> p.all { it == 0 } })
+            assertFailsWith<IllegalStateException> { MlDsa44.sign(sk, message) }
+        }
+        // A malformed key still fails at parse time.
+        val malformed = keys.privateKey.copyOf().also { it[200] = 0xff.toByte() }
+        assertFailsWith<IllegalArgumentException> { MlDsa44.PrivateKey.fromBytes(malformed) }
+    }
+
+    /** A backend that hands each call to [inner] and keeps every key it made. */
+    private class RecordingMlKem(
+        val inner: MlKem768Backend,
+    ) : MlKem768Backend by inner {
+        val keys = mutableListOf<PlatformKey>()
+
+        override fun decapsulationKey(decapsulationKey: ByteArray): PlatformKey? = inner.decapsulationKey(decapsulationKey)?.also { keys += it }
+
+        override fun decapsulationKeyFromSeed(seed: ByteArray): PlatformKey? = inner.decapsulationKeyFromSeed(seed)?.also { keys += it }
+    }
+
+    private class RecordingMlDsa(
+        val inner: MlDsa44Backend,
+    ) : MlDsa44Backend by inner {
+        val keys = mutableListOf<PlatformKey>()
+
+        override fun privateKey(privateKey: ByteArray): PlatformKey? = inner.privateKey(privateKey)?.also { keys += it }
+    }
+
+    @Test
+    fun openJdksPrivateKeysAreDestroyedAfterAByteCall() {
+        val sunJce = Security.getProvider("SunJCE")?.takeIf { it.getService("KEM", "ML-KEM") != null } ?: return
+        val mlKem = RecordingMlKem(assertNotNull(JcaMlKem768.forProvider(sunJce)))
+        val mlDsa = RecordingMlDsa(assertNotNull(JcaMlDsa44.forProvider(Security.getProvider("SUN"))))
+        val dsaKeys = KotlinOnly.run { MlDsa44.keyPairFromSeed(ByteArray(32) { (it * 13).toByte() }) }
+        val xsk = ByteArray(XWing.PRIVATE_KEY_SIZE) { (it * 17).toByte() }
+        withMlKem(mlKem) {
+            withMlDsa(mlDsa) {
+                val e = MlKem768.encapsulate(pair.encapsulationKey)
+                assertContentEquals(e.sharedSecret, MlKem768.decapsulate(pair.decapsulationKey, e.ciphertext))
+                val x = XWing.encapsulate(XWing.publicKey(xsk))
+                assertContentEquals(x.sharedSecret, XWing.decapsulate(xsk, x.ciphertext))
+                MlDsa44.sign(dsaKeys.privateKey, ByteArray(3), deterministic = true)
+                // A prepared key's stays until wipe().
+                val dk = MlKem768.DecapsulationKey.fromBytes(pair.decapsulationKey)
+                assertContentEquals(e.sharedSecret, MlKem768.decapsulate(dk, e.ciphertext))
+                val prepared = (mlKem.keys.last() as JcaMlKem768.Decapsulator).key
+                assertFalse(prepared.isDestroyed)
+                dk.wipe()
+                assertTrue(prepared.isDestroyed)
+            }
+        }
+        assertEquals(3, mlKem.keys.size)
+        for (key in mlKem.keys) assertTrue((key as JcaMlKem768.Decapsulator).key.isDestroyed, "ML-KEM key left undestroyed")
+        assertEquals(1, mlDsa.keys.size)
+        assertTrue(((mlDsa.keys.single() as JcaKey).key as PrivateKey).isDestroyed, "ML-DSA key left undestroyed")
     }
 }
