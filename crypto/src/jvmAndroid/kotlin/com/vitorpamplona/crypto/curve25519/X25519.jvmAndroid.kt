@@ -102,8 +102,9 @@ internal class JcaX25519(
 
         /**
          * The providers worth calling: Android's platform Conscrypt (BoringSSL in C), on the
-         * versions whose Conscrypt has XDH, and a bundled Conscrypt. Not OpenJDK's SunEC, whose X25519 is pure Java and
-         * slower than the Kotlin ladder: 1.3x on JDK 21 (BENCHMARKS.md) and 1.4x on JDK 25.
+         * versions whose Conscrypt has XDH, and a bundled Conscrypt. Not OpenJDK's SunEC, whose
+         * X25519 is pure Java and slower than the Kotlin ladder: 1.3x in BENCHMARKS.md's JDK 21
+         * run, and 1.4-1.5x on JDK 17, 21 and 25 in a rougher timing loop.
          */
         private val CANDIDATES = listOf("AndroidOpenSSL", "Conscrypt")
 

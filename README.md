@@ -93,8 +93,9 @@ Java 17's SunJCE is pure Java and slower than the Kotlin code, so there the Kotl
 The provider is picked by name and checked against the Kotlin output once, at first use.
 
 ML-KEM-768 and ML-DSA-44 do the same with OpenJDK's own (SunJCE and SUN, in JDK 24+ and the
-21.0.13 backport), about twice as fast as the Kotlin code from Java 21; key generation, an
-ML-DSA context string and Java 17 (whose 17.0.21 backport is no faster) keep the Kotlin code.
+21.0.13 backport), 1.2-2x as fast as the Kotlin code from Java 21 (BENCHMARKS.md); key
+generation, an ML-DSA context string and Java 17 (whose 17.0.21 backport is slower) keep the
+Kotlin code.
 X-Wing's ML-KEM half, and through it HPKE's X-Wing suite, runs on the same. X25519 calls Android's
 Conscrypt (BoringSSL) where the device has it, never OpenJDK's, which is slower than the Kotlin
 ladder. Each operation is checked against the Kotlin output once, at first use, and any call the
