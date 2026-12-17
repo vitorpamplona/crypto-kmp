@@ -31,8 +31,8 @@ a C implementation.
 
 ```bash
 cargo test --release                      # same-output checks
-cargo bench                               # libcrux portable code, as MDK builds it
-cargo bench --features simd256            # libcrux's AVX2 paths (picked at run time)
+cargo bench                               # libcrux with AVX2, as MDK's build gets it on x86_64
+LIBCRUX_DISABLE_SIMD256=1 cargo bench     # libcrux's portable code (not in BENCHMARKS.md)
 cargo bench -- mlKem768                   # one group
 ```
 

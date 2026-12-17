@@ -144,3 +144,163 @@ emulated `Long`s. Wasm is ahead of noble on both.
    `Int` or `Double` limbs rather than `Long`. On Android, measure BoringSSL's ECDH (AndroidOpenSSL) with
    `:benchmark-android` before deciding whether to route to it, as ChaCha20-Poly1305 does.
 5. **Web guidance:** prefer `wasmJs` for anything on a hot path, which the README now says.
+
+## Post-quantum
+
+SHA-3, SHAKE, ML-KEM-768, ML-DSA-44, X-Wing and HPKE against the libraries and native code a
+developer would otherwise reach for on each platform. Every library does the same work per call:
+the same seeds, keys parsed once beforehand, a fresh random value for each encapsulation and
+hedged signature, the 1 KiB `Inputs.message1k` for hashes and signatures, a 64-byte message with
+a 16-byte info and AAD for HPKE (HKDF-SHA256, AES-128-GCM). The tests
+(`:benchmark:jvmTest`, `:benchmark:jsNodeTest`, `cargo test` in `benchmark-native/`) check that
+each library derives the same keys, hashes and deterministic signature as crypto-kmp, and opens or
+decapsulates what the others produce.
+
+```bash
+./gradlew :benchmark:jvmPqBenchmark :benchmark:jsPqBenchmark :benchmark:wasmJsPqBenchmark :benchmark:linuxX64PqBenchmark
+(cd benchmark-native && cargo bench)   # libcrux, hpke-rs, RustCrypto, aws-lc-rs (its README)
+```
+
+Average µs per operation, lower is faster; in parentheses the time over crypto-kmp at 931d665
+(the post-quantum code after the audit's fixes), so above 1× is slower than crypto-kmp. The
+70f1335 column is the same code before them. Kotlin: 3 warm-up and 5 measured one-second
+iterations (JMH on the JVM); Rust: Criterion, 3 s warm-up and 5 s of samples. Run on 2026-12-17
+from 00:53 to 01:49 UTC on a 4-vCPU Intel Xeon at 2.1 GHz (AVX2, AVX-512) with the build lock
+held, one library after another, the 1-minute load between 0.9 and 2.0 throughout (a run that
+passed 2 would have been discarded). JVM: JetBrains Runtime 25.0.4. Node.js 24.16.0 (OpenSSL
+3.5.6), the one the Gradle build downloads. Rust 1.97. Errors are in the raw output; JMH's 99.9%
+intervals were mostly within 20% on the JVM and 5% elsewhere.
+
+Key generation: crypto-kmp, Bouncy Castle, noble, libcrux and RustCrypto derive the pair from the
+seed; JCA, node:crypto and aws-lc-rs take no seed here and generate a fresh pair. X-Wing
+decapsulation takes the 32-byte private seed, so crypto-kmp, noble, libcrux and RustCrypto expand
+it on every call, while Bouncy Castle keeps the expanded keys. RustCrypto's ML-KEM encapsulation
+key also caches the expanded matrix A, which is most of encapsulation's work.
+
+### JVM
+
+| Operation | crypto-kmp 931d665 | crypto-kmp 70f1335 | JCA (JBR 25) | Bouncy Castle 1.87 |
+|---|---:|---:|---:|---:|
+| SHA3-256, 1 KiB | 3.03 | 3.04 (1.0×) | 2.69 (0.89×) | 3.20 (1.1×) |
+| SHA3-512, 1 KiB | 5.60 | 5.52 (0.99×) | 4.87 (0.87×) | 5.57 (1.00×) |
+| SHAKE128, 1 KiB to 32 B | 2.89 | 2.77 (0.96×) | 2.26 (0.78×) | 2.74 (0.95×) |
+| SHAKE256, 1 KiB to 64 B | 3.09 | 3.20 (1.0×) | 2.63 (0.85×) | 3.11 (1.0×) |
+| ML-KEM-768 key pair from seed | 47.1 | 51.5 (1.1×) | 32.1 (0.68×) | 45.8 (0.97×) |
+| ML-KEM-768 encapsulate | 56.7 | 60.7 (1.1×) | 28.2 (0.50×) | 47.2 (0.83×) |
+| ML-KEM-768 decapsulate | 73.7 | 74.9 (1.0×) | 36.5 (0.49×) | 59.2 (0.80×) |
+| ML-DSA-44 key pair from seed | 90.0 | 130 (1.4×) | 75.8 (0.84×) | 82.6 (0.92×) |
+| ML-DSA-44 sign 1 KiB (hedged) | 365 | 593 (1.6×) | 182 (0.50×) | 333 (0.91×) |
+| ML-DSA-44 verify 1 KiB | 104 | 154 (1.5×) | 70.7 (0.68×) | 97.3 (0.94×) |
+| X-Wing public key from seed | 92.7 | 95.6 (1.0×) | — | 75.0 (0.81×) |
+| X-Wing encapsulate | 216 | 226 (1.0×) | — | 151 (0.70×) |
+| X-Wing decapsulate (32-byte seed key) | 255 | 291 (1.1×) | — | 139 (0.54×) |
+| HPKE X-Wing DeriveKeyPair | 93.5 | 95.7 (1.0×) | — | 77.0 (0.82×) |
+| HPKE X-Wing seal, 64 B | 229 | 234 (1.0×) | — | 176 (0.77×) |
+| HPKE X-Wing open, 64 B | 274 | 300 (1.1×) | — | 158 (0.58×) |
+| HPKE DHKEM(X25519) seal, 64 B | 158 | 153 (0.97×) | — | 125 (0.79×) |
+| HPKE DHKEM(X25519) open, 64 B | 159 | 153 (0.96×) | — | 99.1 (0.62×) |
+
+JCA has no X-Wing or HPKE (JDK 25 has no HPKE `Cipher`). ML-KEM and ML-DSA are in SunJCE and
+SUN from JDK 24, and were backported to OpenJDK 21.0.13 and 17.0.21 (`ML_KEM_Impls.java` and
+`ML_DSA_Impls.java` appear at those tags; the Ubuntu 21.0.13 here has both), so on an older
+update the JCA column is empty. Bouncy Castle is 1.87 (MIT), the latest, whose HPKE has X-Wing.
+
+### JavaScript and Wasm (Node.js)
+
+Here the baseline is crypto-kmp on Wasm, the web target to use. noble is @noble/post-quantum 0.8.0
+and @noble/hashes 2.4.0; hpke-js is @hpke/core 1.10.1 with @hpke/hybridkem-x-wing 0.7.1 (Web
+Crypto for X25519, HKDF and AES-GCM; X-Wing over the `mlkem` package and noble's X25519). Its
+X-Wing DeriveKeyPair is SHAKE256 of the ikm, not draft-ietf-hpke-pq's LabeledDerive, so it derives
+other keys; HPKE seal and open interoperate. node:crypto has SHA-3 and, on Node 24's OpenSSL 3.5,
+ML-KEM and ML-DSA; Node 22 (OpenSSL 3.5 too, but no `ml-kem` key type) would leave those empty.
+
+| Operation | crypto-kmp Wasm 931d665 | crypto-kmp Wasm 70f1335 | crypto-kmp JS 931d665 | crypto-kmp JS 70f1335 | noble | node:crypto | hpke-js |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| SHA3-256, 1 KiB | 5.13 | 5.21 (1.0×) | 343 (67×) | 336 (65×) | 33.2 (6.5×) | 4.55 (0.89×) | — |
+| SHA3-512, 1 KiB | 7.92 | 7.30 (0.92×) | 602 (76×) | 587 (74×) | 61.1 (7.7×) | 6.69 (0.85×) | — |
+| SHAKE128, 1 KiB to 32 B | 4.60 | 4.74 (1.0×) | 308 (67×) | 292 (63×) | 28.9 (6.3×) | 4.26 (0.93×) | — |
+| SHAKE256, 1 KiB to 64 B | 5.20 | 5.22 (1.0×) | 349 (67×) | 325 (63×) | 33.4 (6.4×) | 4.61 (0.89×) | — |
+| ML-KEM-768 key pair from seed | 80.3 | 103 (1.3×) | 1,919 (24×) | 1,963 (24×) | 87.1 (1.1×) | 42.8 (0.53×) | — |
+| ML-KEM-768 encapsulate | 99.4 | 128 (1.3×) | 2,107 (21×) | 2,145 (22×) | 104 (1.0×) | 28.8 (0.29×) | — |
+| ML-KEM-768 decapsulate | 129 | 155 (1.2×) | 2,576 (20×) | 2,450 (19×) | 126 (0.98×) | 34.5 (0.27×) | — |
+| ML-DSA-44 key pair from seed | 170 | 214 (1.3×) | 12,615 (74×) | 12,309 (73×) | 192 (1.1×) | 111 (0.65×) | — |
+| ML-DSA-44 sign 1 KiB (hedged) | 653 | 934 (1.4×) | 73,493 (113×) | 80,958 (124×) | 550 (0.84×) | 522 (0.80×) | — |
+| ML-DSA-44 verify 1 KiB | 171 | 227 (1.3×) | 15,986 (94×) | 16,473 (97×) | 185 (1.1×) | 111 (0.65×) | — |
+| X-Wing public key from seed | 161 | 180 (1.1×) | 9,629 (60×) | 9,565 (59×) | 440 (2.7×) | — | — |
+| X-Wing encapsulate | 368 | 405 (1.1×) | 32,916 (89×) | 31,197 (85×) | 1,821 (4.9×) | — | — |
+| X-Wing decapsulate (32-byte seed key) | 437 | 531 (1.2×) | 33,828 (77×) | 34,576 (79×) | 1,678 (3.8×) | — | — |
+| HPKE X-Wing DeriveKeyPair | 157 | 181 (1.2×) | 9,737 (62×) | 9,438 (60×) | — | — | 1,421 (9.0×) |
+| HPKE X-Wing seal, 64 B | 409 | 429 (1.0×) | 34,381 (84×) | 32,377 (79×) | — | — | 3,726 (9.1×) |
+| HPKE X-Wing open, 64 B | 481 | 565 (1.2×) | 34,865 (73×) | 34,707 (72×) | — | — | 4,118 (8.6×) |
+| HPKE DHKEM(X25519) seal, 64 B | 331 | 336 (1.0×) | 31,404 (95×) | 29,708 (90×) | — | — | 1,055 (3.2×) |
+| HPKE DHKEM(X25519) open, 64 B | 320 | 329 (1.0×) | 31,635 (99×) | 28,131 (88×) | — | — | 968 (3.0×) |
+
+### Linux native (linuxX64)
+
+crypto-kmp's Kotlin/Native release build against `benchmark-native/`: libcrux (ML-KEM 0.0.11,
+ML-DSA 0.0.12, SHA-3 0.0.12, X-Wing through libcrux-kem 0.0.10, the versions MDK pins), hpke-rs
+0.8.0 over its RustCrypto backend (MDK's) and its libcrux backend, RustCrypto (ml-kem 0.3.8,
+ml-dsa 0.1.3, sha3 0.12.0, shake 0.1.0, x-wing 0.1.1) and aws-lc-rs 1.20.0 (AWS-LC, C and
+assembly). libcrux's build scripts compile its AVX2 code into every x86_64 build, MDK's included,
+and pick it at run time; a second run with its `simd256` features named explicitly gave the same numbers.
+OpenSSL is not here: Ubuntu 24.04's is 3.0.13, which has SHA-3 but no ML-KEM, ML-DSA or HPKE
+(those arrived in 3.5).
+
+| Operation | crypto-kmp 931d665 | crypto-kmp 70f1335 | libcrux | RustCrypto | aws-lc-rs | hpke-rs (RustCrypto) | hpke-rs (libcrux) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| SHA3-256, 1 KiB | 3.33 | 3.33 (1.0×) | 2.66 (0.80×) | 2.15 (0.65×) | 2.45 (0.74×) | — | — |
+| SHA3-512, 1 KiB | 5.41 | 5.51 (1.0×) | 5.39 (1.00×) | 3.94 (0.73×) | 4.38 (0.81×) | — | — |
+| SHAKE128, 1 KiB to 32 B | 3.21 | 2.97 (0.93×) | 2.46 (0.77×) | 1.85 (0.58×) | — | — | — |
+| SHAKE256, 1 KiB to 64 B | 3.46 | 3.38 (0.98×) | 2.84 (0.82×) | 2.15 (0.62×) | — | — | — |
+| ML-KEM-768 key pair from seed | 49.3 | 53.7 (1.1×) | 21.3 (0.43×) | 11.4 (0.23×) | 12.6 (0.26×) | — | — |
+| ML-KEM-768 encapsulate | 59.4 | 67.1 (1.1×) | 22.4 (0.38×) | 5.57 (0.09×) | 13.4 (0.23×) | — | — |
+| ML-KEM-768 decapsulate | 75.2 | 82.0 (1.1×) | 22.3 (0.30×) | 9.56 (0.13×) | 16.4 (0.22×) | — | — |
+| ML-DSA-44 key pair from seed | 102 | 120 (1.2×) | 43.2 (0.43×) | 88.1 (0.87×) | 25.9 (0.26×) | — | — |
+| ML-DSA-44 sign 1 KiB (hedged) | 393 | 476 (1.2×) | 115 (0.29×) | 303 (0.77×) | 82.7 (0.21×) | — | — |
+| ML-DSA-44 verify 1 KiB | 101 | 133 (1.3×) | 48.0 (0.48×) | 37.4 (0.37×) | 30.7 (0.30×) | — | — |
+| X-Wing public key from seed | 101 | 102 (1.0×) | 55.2 (0.55×) | 26.8 (0.27×) | — | — | — |
+| X-Wing encapsulate | 214 | 223 (1.0×) | 94.2 (0.44×) | 65.3 (0.31×) | — | — | — |
+| X-Wing decapsulate (32-byte seed key) | 266 | 293 (1.1×) | 117 (0.44×) | 80.7 (0.30×) | — | — | — |
+| HPKE X-Wing DeriveKeyPair | 94.3 | 101 (1.1×) | — | — | — | 28.3 (0.30×) | 57.3 (0.61×) |
+| HPKE X-Wing seal, 64 B | 225 | 243 (1.1×) | — | — | — | 76.3 (0.34×) | 107 (0.47×) |
+| HPKE X-Wing open, 64 B | 278 | 310 (1.1×) | — | — | — | 113 (0.41×) | 123 (0.44×) |
+| HPKE DHKEM(X25519) seal, 64 B | 178 | 175 (0.99×) | — | — | — | 61.3 (0.34×) | 85.1 (0.48×) |
+| HPKE DHKEM(X25519) open, 64 B | 170 | 174 (1.0×) | — | — | — | 53.8 (0.32×) | 81.6 (0.48×) |
+
+### Android and Apple: not measured
+
+There is no device here, and Microbenchmark refuses an emulator. `:benchmark-android` has every
+case above (`CryptoBenchmarks`, checked by `PostQuantumSameOutputTest`) against Bouncy Castle 1.87
+and the platform provider; it compiles. What the platform offers, from Conscrypt's sources
+(`OpenSSLProvider`) and the SDK's API database:
+
+- **Android (Conscrypt / AndroidOpenSSL):** ML-DSA-44/65/87 (`KeyPairGenerator`, `KeyFactory`,
+  `Signature`), ML-KEM and X-Wing key pairs and key factories (seed-form PKCS#8, X.509, raw),
+  and HPKE through `android.crypto.hpke.Hpke` from API 37 (DHKEM(X25519), ML-KEM-768/1024 and
+  X-Wing, with HKDF-SHA256 and AES-GCM or ChaCha20-Poly1305). No SHA-3 or SHAKE `MessageDigest`,
+  and the `KEM` API for ML-KEM only where the platform sets its KEM flag (`android.jar` 37 has no
+  `javax.crypto.KEM`). The rows run only where the device's provider has them.
+- **Apple (CryptoKit, iOS and macOS 26):** `MLKEM768`, `MLKEM1024`, `MLDSA65`, `MLDSA87` (no
+  ML-DSA-44), `XWingMLKEM768X25519`, `SHA3_256/384/512` (no SHAKE), and HPKE with
+  `XWingMLKEM768X25519_SHA256_AES_GCM_256` (from Apple's CryptoKit documentation). Measuring
+  them needs a Mac; crypto-kmp's Apple targets were not run either.
+
+### What the post-quantum numbers say
+
+- **JVM: SHA-3 level with Bouncy Castle and within 1.25× of JCA; ML-KEM 1.1-1.3× behind Bouncy
+  Castle and 1.6-2.2× behind JCA; ML-DSA 1.1× behind Bouncy Castle and 1.2-2× behind JCA**
+  (signing is the widest). The audit's fixes took ML-DSA from 1.6-1.8× to within 1.1× of Bouncy
+  Castle.
+  X-Wing decapsulation (1.8×) and HPKE open (1.6-1.7×) trail Bouncy Castle most: it keeps the
+  expanded X-Wing key, and its X25519 is faster, as the Curve25519 rows above show.
+- **Wasm is the fast web target: 6-8× faster than noble on SHA-3, level with it on ML-KEM and
+  ML-DSA (0.85-1.15×), 2.7-5× faster on X-Wing and 3-9× faster than hpke-js on HPKE.**
+  node:crypto (OpenSSL in C, servers only) is 1.1-1.2× ahead on SHA-3, 1.9-3.7× on ML-KEM and
+  1.25-1.55× on ML-DSA.
+- **Kotlin/JS is 10-130× slower than noble** (ML-DSA signing 73 ms against 0.55 ms), for the
+  reason the other primitives are: Keccak runs on a `LongArray`, and ML-DSA's Montgomery
+  reduction on `Long` products, and Kotlin/JS emulates 64-bit integers.
+- **Linux native: 1.4-1.7× behind RustCrypto on SHA-3, 2-3.5× behind libcrux and 3.3-4.8× behind
+  AWS-LC on ML-KEM and ML-DSA, 1.6-3.3× behind hpke-rs on HPKE.** Those use AVX2 or assembly, or
+  cache the expanded matrix (RustCrypto's ML-KEM, 8-11× ahead on encapsulate and decapsulate);
+  crypto-kmp parses each key on every call and has no SIMD.

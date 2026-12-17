@@ -32,10 +32,9 @@ rand10 = { package = "rand", version = "0.10" }
 hex = "0.4"
 sha2 = "0.10"
 
-[features]
-# libcrux's AVX2 code paths, chosen at run time when the CPU has AVX2. MDK builds libcrux without
-# them (portable code only), so the default build measures what MDK runs.
-simd256 = ["libcrux-ml-kem/simd256", "libcrux-ml-dsa/simd256", "libcrux-sha3/simd256"]
+# libcrux's build scripts compile its AVX2 code into every x86_64 build, whatever the features
+# (MDK's default-features = false included), and pick it at run time when the CPU has AVX2. To
+# measure the portable code instead, build with LIBCRUX_DISABLE_SIMD256=1.
 
 [dev-dependencies]
 criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }

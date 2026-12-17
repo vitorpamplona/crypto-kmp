@@ -70,7 +70,7 @@ fn ml_kem(c: &mut Criterion) {
     let lc = mlkem768::generate_key_pair(seed);
     let (lc_ct, _) = mlkem768::encapsulate(lc.public_key(), [7u8; 32]);
 
-    // RustCrypto: parsed keys (the encapsulation key holds its NTT form).
+    // RustCrypto: parsed keys (the encapsulation key holds t in NTT form and the expanded matrix A).
     let rc_dk = ml_kem::ml_kem_768::DecapsulationKey::from_seed(seed.into());
     let rc_ek = rc_dk.encapsulation_key().clone();
     let (rc_ct, _) = rc_ek.encapsulate();
