@@ -20,6 +20,12 @@ anything else) can hash, MAC and encrypt without pulling in a Nostr library.
   original-padding Bouncy Castle port), `mlkem` (`MlKem768`), `mldsa` (`MlDsa44`), `xwing`
   (`XWing`), `hpke` (`Hpke`, RFC 9180 base mode), `random`
   (`RandomInstance`, `SecureRandom`), plus `SymmetricCipher` and `equalsConstantTime` at the root.
+  The post-quantum objects take keys as bytes and also as prepared keys parsed once
+  (`MlKem768.EncapsulationKey` / `DecapsulationKey`, `MlDsa44.PublicKey` / `PrivateKey`,
+  `XWing.PublicKey` / `PrivateKey`, which `Hpke` takes too): each keeps the decoded key and its
+  expanded matrix, the byte calls parse one and run the same code, and the secret ones have
+  `wipe()` (`AutoCloseable`). Each holds an internal `platformKey` slot for a platform backend's
+  own key object.
 - Source sets: `jvmAndroid` (JCA, shared by JVM and Android); `nonJvmMain` (`AESGCM` over the
   platform's `gcmKey`, SHA-512 for Ed25519 and `SecureRandom` every other target uses) above
   `appleMain` (CommonCrypto where it has the algorithm, including AES-CTR under `CtrGcmKey` for

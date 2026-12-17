@@ -109,10 +109,17 @@ import com.vitorpamplona.crypto.curve25519.Ed25519
 import com.vitorpamplona.crypto.curve25519.X25519
 import com.vitorpamplona.crypto.digest.DigestInstance
 import com.vitorpamplona.crypto.ec.P256
+import com.vitorpamplona.crypto.hpke.Hpke
+import com.vitorpamplona.crypto.hpke.HpkeAead
+import com.vitorpamplona.crypto.hpke.HpkeKdf
+import com.vitorpamplona.crypto.hpke.HpkeKem
 import com.vitorpamplona.crypto.kdf.Hkdf
 import com.vitorpamplona.crypto.mac.MacInstance
+import com.vitorpamplona.crypto.mldsa.MlDsa44
+import com.vitorpamplona.crypto.mlkem.MlKem768
 import com.vitorpamplona.crypto.random.RandomInstance
 import com.vitorpamplona.crypto.sha2.sha256
+import com.vitorpamplona.crypto.xwing.XWing
 
 val digest = sha256("hello".encodeToByteArray())
 
@@ -153,6 +160,21 @@ check(Ed25519.verify(message, signature, signer.publicKey))
 val ours = P256.generateKeyPair()
 val theirs = P256.generateKeyPair()
 val p256Shared = P256.dh(ours.privateKey, theirs.publicKey) // throws on an invalid peer point
+
+// Post-quantum keys are byte arrays too. A key used more than once can be parsed once: the
+// parsed form keeps the decoded key and its expanded matrix, which is most of each call's work.
+val kem = MlKem768.generateKeyPair()
+val encapsulationKey = MlKem768.EncapsulationKey.fromBytes(kem.encapsulationKey) // runs FIPS 203's key check
+val sent = MlKem768.encapsulate(encapsulationKey)
+MlKem768.DecapsulationKey.fromBytes(kem.decapsulationKey).use { dk -> // use { } wipes it
+    check(MlKem768.decapsulate(dk, sent.ciphertext).contentEquals(sent.sharedSecret))
+}
+val xWing = XWing.PrivateKey.fromBytes(XWing.generateKeyPair().privateKey) // expanded once
+val hpke = Hpke(HpkeKem.XWING, HpkeKdf.HKDF_SHA256, HpkeAead.AES_128_GCM)
+val box = hpke.seal(xWing.publicKey, info, aad, plaintext)
+val letter = hpke.open(box.enc, xWing, info, aad, box.ciphertext)
+val dsa = MlDsa44.PrivateKey.fromBytes(MlDsa44.generateKeyPair().privateKey)
+val pqSignature = MlDsa44.sign(dsa, message)
 ```
 
 Every platform accepts and rejects the same inputs, with the same exceptions:

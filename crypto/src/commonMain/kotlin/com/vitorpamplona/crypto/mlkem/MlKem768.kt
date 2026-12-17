@@ -28,6 +28,7 @@ import com.vitorpamplona.crypto.sha3.SHA3_512_RATE
 import com.vitorpamplona.crypto.sha3.Shake
 import com.vitorpamplona.crypto.sha3.sha3
 import com.vitorpamplona.crypto.sha3.sha3256
+import kotlin.concurrent.Volatile
 
 /**
  * FIPS 203 ML-KEM-768: k = 3, eta1 = eta2 = 2, du = 10, dv = 4. Keys and ciphertexts are the
@@ -39,6 +40,11 @@ import com.vitorpamplona.crypto.sha3.sha3256
  * re-encrypted ciphertext is compared without an early exit and the rejection key is selected
  * by mask. [encapsulate] runs the encapsulation-key modulus check of FIPS 203 §7.2 and
  * [decapsulate] the ciphertext-length and decapsulation-key hash checks of §7.3.
+ *
+ * To use one key many times, parse it once: [EncapsulationKey.fromBytes] and
+ * [DecapsulationKey.fromBytes] (or [decapsulationKeyFromSeed]) run those key checks, decode the
+ * key and expand its matrix A once, and the [encapsulate] and [decapsulate] overloads that take
+ * them skip that work on every call. The byte-array calls parse a key and run the same code.
  */
 public object MlKem768 {
     public const val ENCAPSULATION_KEY_SIZE: Int = 1184
@@ -56,16 +62,24 @@ public object MlKem768 {
     public fun generateKeyPair(): MlKemKeyPair = keyPairFromSeed(RandomInstance.bytes(SEED_SIZE))
 
     /** ML-KEM.KeyGen_internal(d, z) for the 64-byte [seed] = d || z. */
-    public fun keyPairFromSeed(seed: ByteArray): MlKemKeyPair = keyGen(seed).keyPair
+    public fun keyPairFromSeed(seed: ByteArray): MlKemKeyPair {
+        val key = keyGen(seed)
+        try {
+            return MlKemKeyPair(key.encapsulationKey.toByteArray(), key.toByteArray(), seed.copyOf())
+        } finally {
+            key.wipe()
+        }
+    }
 
-    /** A key pair and the matrix A its key generation expanded (public: it comes from rho). */
-    internal class KeyGenResult(
-        val keyPair: MlKemKeyPair,
-        val a: Array<Array<IntArray>>,
-    )
+    /**
+     * ML-KEM.KeyGen_internal(d, z) for the 64-byte [seed] = d || z, as a [DecapsulationKey]
+     * ready for many decapsulations: the A that key generation expands is kept, so nothing is
+     * parsed or expanded again.
+     */
+    public fun decapsulationKeyFromSeed(seed: ByteArray): DecapsulationKey = keyGen(seed)
 
-    /** ML-KEM.KeyGen_internal, also handing back A for [decapsulateFreshKey]. */
-    internal fun keyGen(seed: ByteArray): KeyGenResult {
+    /** ML-KEM.KeyGen_internal, keeping A (as A^T) and the decoded key in the result. */
+    private fun keyGen(seed: ByteArray): DecapsulationKey {
         require(seed.size == SEED_SIZE) { "ML-KEM seed must be 64 bytes" }
         val d = seed.copyOfRange(0, 32)
         val s = Array(K) { IntArray(N) }
@@ -95,12 +109,18 @@ public object MlKem768 {
             }
             rho.copyInto(ek, POLYVEC_BYTES)
 
-            val dk = ByteArray(DECAPSULATION_KEY_SIZE)
-            for (i in 0 until K) MlKemPoly.toBytes(dk, i * POLY_BYTES, s[i])
-            ek.copyInto(dk, POLYVEC_BYTES)
-            sha3256(ek).copyInto(dk, POLYVEC_BYTES + ENCAPSULATION_KEY_SIZE)
-            seed.copyInto(dk, POLYVEC_BYTES + ENCAPSULATION_KEY_SIZE + 32, 32, 64)
-            return KeyGenResult(MlKemKeyPair(ek, dk, seed.copyOf()), a)
+            // The key holds what decoding its bytes would give: t-hat and s-hat are read back
+            // from their encodings, so this key and a parsed one compute with the same values.
+            // A^T[i][j] = A[j][i]: the same polynomials, read the other way.
+            val at = Array(K) { i -> Array(K) { j -> a[j][i] } }
+            val encapsulationKey = EncapsulationKey(ek, decodeT(ek), at, sha3256(ek), valid = true)
+            val sBytes = ByteArray(POLYVEC_BYTES)
+            try {
+                for (i in 0 until K) MlKemPoly.toBytes(sBytes, i * POLY_BYTES, s[i])
+                return DecapsulationKey(decodeS(sBytes), encapsulationKey, seed.copyOfRange(32, 64))
+            } finally {
+                sBytes.fill(0)
+            }
         } finally {
             for (p in s) p.fill(0)
             for (p in e) p.fill(0)
@@ -118,12 +138,7 @@ public object MlKem768 {
      */
     public fun isValidEncapsulationKey(encapsulationKey: ByteArray): Boolean {
         if (encapsulationKey.size != ENCAPSULATION_KEY_SIZE) return false
-        val p = IntArray(N)
-        for (i in 0 until K) {
-            MlKemPoly.fromBytes(p, encapsulationKey, i * POLY_BYTES)
-            for (c in p) if (c >= Q) return false
-        }
-        return true
+        return modulusHolds(decodeT(encapsulationKey))
     }
 
     /** ML-KEM.Encaps with fresh randomness. Throws [IllegalArgumentException] on an invalid key. */
@@ -145,12 +160,36 @@ public object MlKem768 {
         randomness: ByteArray,
     ): MlKemEncapsulation {
         require(randomness.size == ENCAPSULATION_RANDOMNESS_SIZE) { "ML-KEM randomness must be 32 bytes" }
-        require(isValidEncapsulationKey(encapsulationKey)) { "invalid ML-KEM-768 encapsulation key" }
+        return encapsulate(EncapsulationKey.fromBytes(encapsulationKey), randomness)
+    }
+
+    /** ML-KEM.Encaps to a parsed [encapsulationKey] with fresh randomness. */
+    public fun encapsulate(encapsulationKey: EncapsulationKey): MlKemEncapsulation {
+        val m = RandomInstance.bytes(ENCAPSULATION_RANDOMNESS_SIZE)
+        try {
+            return encapsulate(encapsulationKey, m)
+        } finally {
+            m.fill(0)
+        }
+    }
+
+    /**
+     * ML-KEM.Encaps_internal(ek, m) to a parsed [encapsulationKey]: the same bytes as the
+     * byte-array [encapsulate], without decoding t-hat, expanding A or hashing ek again. Throws
+     * [IllegalArgumentException] when the key is the embedded one of a [DecapsulationKey] whose
+     * ek fails the FIPS 203 §7.2 modulus check.
+     */
+    public fun encapsulate(
+        encapsulationKey: EncapsulationKey,
+        randomness: ByteArray,
+    ): MlKemEncapsulation {
+        require(randomness.size == ENCAPSULATION_RANDOMNESS_SIZE) { "ML-KEM randomness must be 32 bytes" }
+        require(encapsulationKey.valid) { "invalid ML-KEM-768 encapsulation key" }
         // (K, r) = G(m || H(ek)), hashed in pieces: no copy of m to wipe.
-        val g = sha3(SHA3_512_RATE, 64, randomness, sha3256(encapsulationKey))
+        val g = sha3(SHA3_512_RATE, 64, randomness, encapsulationKey.hash)
         val r = g.copyOfRange(32, 64)
         try {
-            val ct = encrypt(encapsulationKey, randomness, r)
+            val ct = encrypt(encapsulationKey.tHat, encapsulationKey.aT, randomness, r)
             return MlKemEncapsulation(g.copyOfRange(0, 32), ct)
         } finally {
             r.fill(0)
@@ -168,55 +207,46 @@ public object MlKem768 {
         ciphertext: ByteArray,
     ): ByteArray {
         require(ciphertext.size == CIPHERTEXT_SIZE) { "ML-KEM-768 ciphertext must be 1088 bytes" }
-        require(isValidDecapsulationKey(decapsulationKey)) { "invalid ML-KEM-768 decapsulation key" }
-        val rho = decapsulationKey.copyOfRange(POLYVEC_BYTES + POLYVEC_BYTES, POLYVEC_BYTES + ENCAPSULATION_KEY_SIZE)
-        return decapsulateChecked(decapsulationKey, ciphertext, matrix(rho, transposed = true))
+        val key = DecapsulationKey.fromBytes(decapsulationKey)
+        try {
+            return decapsulate(key, ciphertext)
+        } finally {
+            key.wipe()
+        }
     }
 
     /**
-     * [decapsulate] for a key [keyGen] just made, with the A it expanded: skips the H(ek) check
-     * (the key is ours) and the matrix expansion. X-Wing decapsulation, which expands its
-     * ML-KEM key from the seed on every call, takes this path.
+     * ML-KEM.Decaps(dk, c) with a parsed [decapsulationKey]: the same bytes as the byte-array
+     * [decapsulate], without the H(ek) check, decoding or expanding A again. Throws
+     * [IllegalArgumentException] for a ciphertext of the wrong length and
+     * [IllegalStateException] once the key is wiped.
      */
-    internal fun decapsulateFreshKey(
-        fresh: KeyGenResult,
+    public fun decapsulate(
+        decapsulationKey: DecapsulationKey,
         ciphertext: ByteArray,
     ): ByteArray {
         require(ciphertext.size == CIPHERTEXT_SIZE) { "ML-KEM-768 ciphertext must be 1088 bytes" }
-        val a = fresh.a
-        // A^T[i][j] = A[j][i]: the same polynomials, read the other way.
-        val at = Array(K) { i -> Array(K) { j -> a[j][i] } }
-        return decapsulateChecked(fresh.keyPair.decapsulationKey, ciphertext, at)
-    }
-
-    /** Decaps_internal for a well-formed [dk] and [ciphertext], with A^T of its ek as [at]. */
-    private fun decapsulateChecked(
-        dk: ByteArray,
-        ciphertext: ByteArray,
-        at: Array<Array<IntArray>>,
-    ): ByteArray {
-        val hOffset = POLYVEC_BYTES + ENCAPSULATION_KEY_SIZE
-        val h = dk.copyOfRange(hOffset, hOffset + 32)
-        val t = Array(K) { IntArray(N).also { p -> MlKemPoly.fromBytes(p, dk, POLYVEC_BYTES + it * POLY_BYTES) } }
-
-        val m = decrypt(dk, ciphertext)
+        val dk = decapsulationKey
+        val ek = dk.encapsulationKey
+        val s = dk.liveS()
+        val m = decrypt(s, ciphertext)
         var g = ByteArray(0)
         var r = ByteArray(0)
         var rejected = ByteArray(0)
         var again = ByteArray(0)
         try {
-            g = sha3(SHA3_512_RATE, 64, m, h)
+            g = sha3(SHA3_512_RATE, 64, m, ek.hash)
             val key = g.copyOfRange(0, 32)
             r = g.copyOfRange(32, 64)
-            // J(z || c), read from the key in place; the sponge is wiped since it held z.
+            // J(z || c); the sponge is wiped since it held z.
             val j = Shake.shake256()
             try {
-                rejected = j.update(dk, hOffset + 32, 32).update(ciphertext).squeeze(32)
+                rejected = j.update(dk.z).update(ciphertext).squeeze(32)
             } finally {
                 j.reset()
             }
             // c' reveals m' for a tampered c, so it is wiped like m'.
-            again = encrypt(t, at, m, r)
+            again = encrypt(ek.tHat, ek.aT, m, r)
 
             // Constant-time compare and select: key if the ciphertexts match, else rejected.
             var diff = 0
@@ -240,10 +270,154 @@ public object MlKem768 {
     /** FIPS 203 §7.3's decapsulation-key check: its length and its embedded H(ek). */
     public fun isValidDecapsulationKey(decapsulationKey: ByteArray): Boolean {
         if (decapsulationKey.size != DECAPSULATION_KEY_SIZE) return false
-        val ek = decapsulationKey.copyOfRange(POLYVEC_BYTES, POLYVEC_BYTES + ENCAPSULATION_KEY_SIZE)
-        val h = sha3256(ek)
-        for (i in 0 until 32) if (h[i] != decapsulationKey[POLYVEC_BYTES + ENCAPSULATION_KEY_SIZE + i]) return false
+        val h = sha3256(decapsulationKey.copyOfRange(POLYVEC_BYTES, POLYVEC_BYTES + ENCAPSULATION_KEY_SIZE))
+        return hashMatches(h, decapsulationKey)
+    }
+
+    /** Whether [h] is the H(ek) embedded in [dk] (public data: ek and its hash). */
+    private fun hashMatches(
+        h: ByteArray,
+        dk: ByteArray,
+    ): Boolean {
+        for (i in 0 until 32) if (h[i] != dk[POLYVEC_BYTES + ENCAPSULATION_KEY_SIZE + i]) return false
         return true
+    }
+
+    /** The three ByteDecode_12 polynomials of t-hat at the start of [ek]. */
+    private fun decodeT(ek: ByteArray): Array<IntArray> = Array(K) { IntArray(N).also { p -> MlKemPoly.fromBytes(p, ek, it * POLY_BYTES) } }
+
+    /** The three ByteDecode_12 polynomials of s-hat at the start of [dk]. */
+    private fun decodeS(dk: ByteArray): Array<IntArray> = Array(K) { IntArray(N).also { p -> MlKemPoly.fromBytes(p, dk, it * POLY_BYTES) } }
+
+    private fun modulusHolds(t: Array<IntArray>): Boolean {
+        for (p in t) for (c in p) if (c >= Q) return false
+        return true
+    }
+
+    /**
+     * A parsed ML-KEM-768 encapsulation key: the 1,184-byte encoding with t-hat decoded, the
+     * matrix A^T expanded from rho and H(ek) computed once, so each [encapsulate] skips them
+     * (a third of the byte-array call's time or more). It holds 12 polynomials of 256 `Int`s
+     * (12 KiB) beside its encoding. Public data, immutable: share it between threads freely.
+     * Make one with [fromBytes] (which runs FIPS 203 §7.2's check), or take a
+     * [DecapsulationKey]'s.
+     */
+    public class EncapsulationKey internal constructor(
+        private val encoded: ByteArray,
+        internal val tHat: Array<IntArray>,
+        internal val aT: Array<Array<IntArray>>,
+        internal val hash: ByteArray,
+        /** False only for a [DecapsulationKey]'s embedded ek that fails §7.2: it cannot encapsulate. */
+        internal val valid: Boolean,
+    ) {
+        /**
+         * Room for a platform backend's own key object, built from [toByteArray] the first time
+         * it is needed; null where the Kotlin code does the work.
+         */
+        @Volatile
+        internal var platformKey: Any? = null
+
+        /** The 1,184-byte encoding, a copy. */
+        public fun toByteArray(): ByteArray = encoded.copyOf()
+
+        /** H(ek) = SHA3-256 of the encoding, a copy. */
+        public fun hash(): ByteArray = hash.copyOf()
+
+        override fun toString(): String = "MlKem768.EncapsulationKey(<$ENCAPSULATION_KEY_SIZE bytes>)"
+
+        public companion object {
+            /**
+             * Parses and checks a 1,184-byte encapsulation key: throws [IllegalArgumentException]
+             * unless it passes FIPS 203 §7.2 ([isValidEncapsulationKey]).
+             */
+            public fun fromBytes(encapsulationKey: ByteArray): EncapsulationKey {
+                require(encapsulationKey.size == ENCAPSULATION_KEY_SIZE) { "invalid ML-KEM-768 encapsulation key" }
+                val t = decodeT(encapsulationKey)
+                require(modulusHolds(t)) { "invalid ML-KEM-768 encapsulation key" }
+                return fromChecked(encapsulationKey.copyOf(), t, sha3256(encapsulationKey), valid = true)
+            }
+
+            internal fun fromChecked(
+                ek: ByteArray,
+                t: Array<IntArray>,
+                hash: ByteArray,
+                valid: Boolean,
+            ): EncapsulationKey {
+                val rho = ek.copyOfRange(POLYVEC_BYTES, POLYVEC_BYTES + 32)
+                return EncapsulationKey(ek, t, matrix(rho, transposed = true), hash, valid)
+            }
+        }
+    }
+
+    /**
+     * A parsed ML-KEM-768 decapsulation key: s-hat decoded, the implicit-rejection secret z, and
+     * its [encapsulationKey] parsed as [EncapsulationKey] is (t-hat, A^T, H(ek)), with the
+     * FIPS 203 §7.3 hash check run once, at [fromBytes]. Each [decapsulate] then skips the
+     * hash, the decoding and A's expansion. It holds 15 polynomials of 256 `Int`s (about
+     * 15 KiB) and the 1,184-byte ek.
+     *
+     * It holds secrets: [wipe] (or [close], for `use { }`) zeroes s-hat and z, after which
+     * [decapsulate] and [toByteArray] throw [IllegalStateException]. Decapsulations may run on
+     * several threads at once; [wipe] must not race them.
+     */
+    public class DecapsulationKey internal constructor(
+        private val sHat: Array<IntArray>,
+        /** The embedded ek; when it fails §7.2 (a decapsulation key need not pass it), it cannot encapsulate. */
+        public val encapsulationKey: EncapsulationKey,
+        internal val z: ByteArray,
+    ) : AutoCloseable {
+        private var wiped = false
+
+        /** Room for a platform backend's own key object; null where the Kotlin code does the work. */
+        @Volatile
+        internal var platformKey: Any? = null
+
+        internal fun liveS(): Array<IntArray> {
+            check(!wiped) { "ML-KEM-768 decapsulation key was wiped" }
+            return sHat
+        }
+
+        /** The 2,400-byte encoding dk = s-hat || ek || H(ek) || z (secret), rebuilt. */
+        public fun toByteArray(): ByteArray {
+            val s = liveS()
+            val dk = ByteArray(DECAPSULATION_KEY_SIZE)
+            for (i in 0 until K) MlKemPoly.toBytes(dk, i * POLY_BYTES, s[i])
+            encapsulationKey.toByteArray().copyInto(dk, POLYVEC_BYTES)
+            encapsulationKey.hash.copyInto(dk, POLYVEC_BYTES + ENCAPSULATION_KEY_SIZE)
+            z.copyInto(dk, POLYVEC_BYTES + ENCAPSULATION_KEY_SIZE + 32)
+            return dk
+        }
+
+        /** Zeroes the secret parts; the key cannot be used afterwards. */
+        public fun wipe() {
+            wiped = true
+            for (p in sHat) p.fill(0)
+            z.fill(0)
+            platformKey = null
+        }
+
+        /** [wipe]. */
+        override fun close(): Unit = wipe()
+
+        override fun toString(): String = "MlKem768.DecapsulationKey(<secret>)"
+
+        public companion object {
+            /**
+             * Parses a 2,400-byte decapsulation key, running FIPS 203 §7.3's checks
+             * ([isValidDecapsulationKey]): throws [IllegalArgumentException] for the wrong
+             * length or an embedded H(ek) that does not match.
+             */
+            public fun fromBytes(decapsulationKey: ByteArray): DecapsulationKey {
+                require(decapsulationKey.size == DECAPSULATION_KEY_SIZE) { "invalid ML-KEM-768 decapsulation key" }
+                val ek = decapsulationKey.copyOfRange(POLYVEC_BYTES, POLYVEC_BYTES + ENCAPSULATION_KEY_SIZE)
+                val h = sha3256(ek)
+                require(hashMatches(h, decapsulationKey)) { "invalid ML-KEM-768 decapsulation key" }
+                val t = decodeT(ek)
+                val encapsulationKey = EncapsulationKey.fromChecked(ek, t, h, valid = modulusHolds(t))
+                val zOffset = POLYVEC_BYTES + ENCAPSULATION_KEY_SIZE + 32
+                return DecapsulationKey(decodeS(decapsulationKey), encapsulationKey, decapsulationKey.copyOfRange(zOffset, zOffset + 32))
+            }
+        }
     }
 
     /** A[i][j] = SampleNTT(rho || j || i); transposed swaps the two index bytes. */
@@ -256,17 +430,6 @@ public object MlKem768 {
                 IntArray(N).also { if (transposed) MlKemPoly.sampleNtt(it, rho, i, j) else MlKemPoly.sampleNtt(it, rho, j, i) }
             }
         }
-
-    /** K-PKE.Encrypt(ek, m, r). */
-    private fun encrypt(
-        ek: ByteArray,
-        m: ByteArray,
-        coins: ByteArray,
-    ): ByteArray {
-        val t = Array(K) { IntArray(N).also { p -> MlKemPoly.fromBytes(p, ek, it * POLY_BYTES) } }
-        val rho = ek.copyOfRange(POLYVEC_BYTES, POLYVEC_BYTES + 32)
-        return encrypt(t, matrix(rho, transposed = true), m, coins)
-    }
 
     /** K-PKE.Encrypt with ek's t-hat and A^T already decoded and expanded. */
     private fun encrypt(
@@ -314,15 +477,14 @@ public object MlKem768 {
         }
     }
 
-    /** K-PKE.Decrypt(dk_PKE, c), reading dk_PKE from the first 1,152 bytes of [dk]. */
+    /** K-PKE.Decrypt(dk_PKE, c) with dk_PKE's s-hat already decoded. */
     private fun decrypt(
-        dk: ByteArray,
+        s: Array<IntArray>,
         ct: ByteArray,
     ): ByteArray {
         val b = Array(K) { IntArray(N).also { p -> MlKemPoly.decompress10(p, ct, it * 320) } }
         val v = IntArray(N)
         MlKemPoly.decompress4(v, ct, POLYVEC_COMPRESSED_BYTES)
-        val s = Array(K) { IntArray(N).also { p -> MlKemPoly.fromBytes(p, dk, it * POLY_BYTES) } }
 
         for (i in 0 until K) MlKemPoly.ntt(b[i])
         val mp = IntArray(N)
@@ -333,7 +495,6 @@ public object MlKem768 {
 
         val msg = ByteArray(32)
         MlKemPoly.toMsg(msg, mp)
-        for (p in s) p.fill(0)
         mp.fill(0)
         return msg
     }

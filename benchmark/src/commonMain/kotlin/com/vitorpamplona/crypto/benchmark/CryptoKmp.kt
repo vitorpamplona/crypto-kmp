@@ -75,6 +75,17 @@ class CryptoKmp {
     lateinit var hpkeXWingSealed: HpkeSealed
     lateinit var hpkeX25519Sealed: HpkeSealed
 
+    // The same keys parsed once (crypto-kmp's prepared keys), for the *Prepared rows: the form
+    // Bouncy Castle's, JCA's and RustCrypto's key objects already have.
+    lateinit var mlKemEncapsulationKey: MlKem768.EncapsulationKey
+    lateinit var mlKemDecapsulationKey: MlKem768.DecapsulationKey
+    lateinit var mlDsaPrivateKey: MlDsa44.PrivateKey
+    lateinit var mlDsaPublicKey: MlDsa44.PublicKey
+    lateinit var xWingPublicKey: XWing.PublicKey
+    lateinit var xWingPrivateKey: XWing.PrivateKey
+    lateinit var hpkeXWingPublicKey: XWing.PublicKey
+    lateinit var hpkeXWingPrivateKey: XWing.PrivateKey
+
     @Setup
     fun setup() {
         val pair = Ed25519.keyPairFromSeed(Inputs.ed25519Seed)
@@ -92,6 +103,15 @@ class CryptoKmp {
         hpkeX25519Keys = hpkeX25519.deriveKeyPair(Inputs.hpkeIkm)
         hpkeXWingSealed = hpkeXWing.seal(hpkeXWingKeys.second, Inputs.hpkeInfo, Inputs.aad, Inputs.hpkeMessage)
         hpkeX25519Sealed = hpkeX25519.seal(hpkeX25519Keys.second, Inputs.hpkeInfo, Inputs.aad, Inputs.hpkeMessage)
+
+        mlKemEncapsulationKey = MlKem768.EncapsulationKey.fromBytes(mlKem.encapsulationKey)
+        mlKemDecapsulationKey = MlKem768.DecapsulationKey.fromBytes(mlKem.decapsulationKey)
+        mlDsaPrivateKey = MlDsa44.PrivateKey.fromBytes(mlDsa.privateKey)
+        mlDsaPublicKey = MlDsa44.PublicKey.fromBytes(mlDsa.publicKey)
+        xWingPublicKey = XWing.PublicKey.fromBytes(xWingPublic)
+        xWingPrivateKey = XWing.PrivateKey.fromBytes(Inputs.xWingSeed)
+        hpkeXWingPublicKey = XWing.PublicKey.fromBytes(hpkeXWingKeys.second)
+        hpkeXWingPrivateKey = XWing.PrivateKey.fromBytes(hpkeXWingKeys.first)
     }
 
     @Benchmark
@@ -170,6 +190,12 @@ class CryptoKmp {
     fun mlKem768Decaps(): ByteArray = MlKem768.decapsulate(mlKem.decapsulationKey, mlKemCiphertext)
 
     @Benchmark
+    fun mlKem768EncapsPrepared(): ByteArray = MlKem768.encapsulate(mlKemEncapsulationKey).ciphertext
+
+    @Benchmark
+    fun mlKem768DecapsPrepared(): ByteArray = MlKem768.decapsulate(mlKemDecapsulationKey, mlKemCiphertext)
+
+    @Benchmark
     fun mlDsa44KeyGen(): ByteArray = MlDsa44.keyPairFromSeed(Inputs.mlDsaSeed).publicKey
 
     // Hedged, FIPS 204's default and every other library's: fresh randomness on each call.
@@ -178,6 +204,12 @@ class CryptoKmp {
 
     @Benchmark
     fun mlDsa44Verify(): Boolean = MlDsa44.verify(mlDsa.publicKey, Inputs.message1k, mlDsaSignature)
+
+    @Benchmark
+    fun mlDsa44SignPrepared(): ByteArray = MlDsa44.sign(mlDsaPrivateKey, Inputs.message1k)
+
+    @Benchmark
+    fun mlDsa44VerifyPrepared(): Boolean = MlDsa44.verify(mlDsaPublicKey, Inputs.message1k, mlDsaSignature)
 
     @Benchmark
     fun xWingKeyGen(): ByteArray = XWing.publicKey(Inputs.xWingSeed)
@@ -189,6 +221,12 @@ class CryptoKmp {
     fun xWingDecaps(): ByteArray = XWing.decapsulate(Inputs.xWingSeed, xWingCiphertext)
 
     @Benchmark
+    fun xWingEncapsPrepared(): ByteArray = XWing.encapsulate(xWingPublicKey).ciphertext
+
+    @Benchmark
+    fun xWingDecapsPrepared(): ByteArray = XWing.decapsulate(xWingPrivateKey, xWingCiphertext)
+
+    @Benchmark
     fun hpkeXWingDeriveKeyPair(): ByteArray = hpkeXWing.deriveKeyPair(Inputs.hpkeIkm).second
 
     @Benchmark
@@ -196,6 +234,12 @@ class CryptoKmp {
 
     @Benchmark
     fun hpkeXWingOpen(): ByteArray = hpkeXWing.open(hpkeXWingSealed.enc, hpkeXWingKeys.first, Inputs.hpkeInfo, Inputs.aad, hpkeXWingSealed.ciphertext)
+
+    @Benchmark
+    fun hpkeXWingSealPrepared(): ByteArray = hpkeXWing.seal(hpkeXWingPublicKey, Inputs.hpkeInfo, Inputs.aad, Inputs.hpkeMessage).ciphertext
+
+    @Benchmark
+    fun hpkeXWingOpenPrepared(): ByteArray = hpkeXWing.open(hpkeXWingSealed.enc, hpkeXWingPrivateKey, Inputs.hpkeInfo, Inputs.aad, hpkeXWingSealed.ciphertext)
 
     @Benchmark
     fun hpkeX25519Seal(): ByteArray = hpkeX25519.seal(hpkeX25519Keys.second, Inputs.hpkeInfo, Inputs.aad, Inputs.hpkeMessage).ciphertext

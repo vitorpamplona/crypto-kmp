@@ -55,9 +55,23 @@ class HpkeFullVectorsTest {
                     ?: diff("ct", e.ciphertext, v.str("ct"))
                     ?: diff("ss (encaps)", e.sharedSecret, v.str("ss"))
                     ?: diff("ss (decaps)", XWing.decapsulate(sk, v.bytes("ct")), v.str("ss"))
+                    ?: parsedXWing(v)
             }
         }
         report.finish()
+    }
+
+    /** One draft X-Wing vector through the parsed keys: null when they give the vector's bytes. */
+    private fun parsedXWing(v: Map<String, Any?>): String? {
+        val sk = XWing.PrivateKey.fromBytes(v.bytes("sk"))
+        val pk = XWing.PublicKey.fromBytes(v.bytes("pk"))
+        val e = XWing.encapsulate(pk, v.bytes("eseed"))
+        val own = XWing.encapsulate(sk.publicKey, v.bytes("eseed"))
+        return diff("pk (parsed private key)", sk.publicKey.toByteArray(), v.str("pk"))
+            ?: diff("ct (parsed key)", e.ciphertext, v.str("ct"))
+            ?: diff("ss (encaps, parsed key)", e.sharedSecret, v.str("ss"))
+            ?: diff("ct (private key's public key)", own.ciphertext, v.str("ct"))
+            ?: diff("ss (decaps, parsed key)", XWing.decapsulate(sk, v.bytes("ct")), v.str("ss"))
     }
 
     private fun kem(id: Int): HpkeKem? = HpkeKem.entries.firstOrNull { it.id == id }
@@ -85,6 +99,9 @@ class HpkeFullVectorsTest {
         val pkR = v.bytes("pkRm")
         var sender: HpkeContext? = null
         var receiver: HpkeContext? = null
+        // X-Wing: a second pair of contexts from the parsed keys, which must match the first.
+        var parsedSender: HpkeContext? = null
+        var parsedReceiver: HpkeContext? = null
         s.check("$id setup") {
             val (skR, pkR2) = hpke.deriveKeyPair(v.bytes("ikmR"))
             diff("skRm", skR, v.str("skRm"))?.let { return@check it }
@@ -100,6 +117,12 @@ class HpkeFullVectorsTest {
             diff("enc", enc, v.str("enc"))?.let { return@check it }
             sender = ctx
             receiver = hpke.setupReceiver(v.bytes("enc"), skR, info)
+            if (hpke.kem == HpkeKem.XWING) {
+                val (enc2, ctx2) = hpke.setupSender(XWing.PublicKey.fromBytes(pkR), info, v.bytes("ikmE"))
+                diff("enc (parsed key)", enc2, v.str("enc"))?.let { return@check it }
+                parsedSender = ctx2
+                parsedReceiver = hpke.setupReceiver(v.bytes("enc"), XWing.PrivateKey.fromBytes(skR), info)
+            }
             null
         }
         val encryptions = v["encryptions"]?.arr()?.map { it.obj() } ?: emptyList()
@@ -110,16 +133,21 @@ class HpkeFullVectorsTest {
             s.na("cases after a failed setup", encryptions.size + exports.size)
             return
         }
+        val psnd = parsedSender
+        val prcv = parsedReceiver
         for ((i, e) in encryptions.withIndex()) {
             s.check("$id encryption $i") {
                 diff("ct", snd.seal(e.bytes("aad"), e.bytes("pt")), e.str("ct"))
                     ?: diff("opened pt", rcv.openOrNull(e.bytes("aad"), e.bytes("ct")), e.str("pt"))
+                    ?: psnd?.let { diff("ct (parsed key)", it.seal(e.bytes("aad"), e.bytes("pt")), e.str("ct")) }
+                    ?: prcv?.let { diff("opened pt (parsed key)", it.openOrNull(e.bytes("aad"), e.bytes("ct")), e.str("pt")) }
             }
         }
         for ((i, x) in exports.withIndex()) {
             s.check("$id export $i (L=${x.int("L")})") {
                 diff("exported_value (sender)", snd.export(x.bytes("exporter_context"), x.int("L")), x.str("exported_value"))
                     ?: diff("exported_value (receiver)", rcv.export(x.bytes("exporter_context"), x.int("L")), x.str("exported_value"))
+                    ?: prcv?.let { diff("exported_value (parsed key)", it.export(x.bytes("exporter_context"), x.int("L")), x.str("exported_value")) }
             }
         }
     }

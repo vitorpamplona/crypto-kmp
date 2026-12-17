@@ -25,6 +25,7 @@ import com.vitorpamplona.crypto.mldsa.MlDsaPoly.N
 import com.vitorpamplona.crypto.mldsa.MlDsaPoly.Q
 import com.vitorpamplona.crypto.random.RandomInstance
 import com.vitorpamplona.crypto.sha3.Shake
+import kotlin.concurrent.Volatile
 
 /**
  * FIPS 204 ML-DSA-44 (k = 4, l = 4, eta = 2, tau = 39, gamma1 = 2^17, gamma2 = (q-1)/88,
@@ -39,6 +40,11 @@ import com.vitorpamplona.crypto.sha3.Shake
  *
  * Signing takes no branch and makes no table lookup on secret values beyond the rejection
  * loop FIPS 204 prescribes, whose restarts leak nothing about the key (§3.4, §6.2).
+ *
+ * To sign or verify many times with one key, parse it once: [PrivateKey.fromBytes] and
+ * [PublicKey.fromBytes] decode the key and expand its matrix A once, and the [sign] and
+ * [verify] overloads that take them skip that work on every call. The byte-array calls parse a
+ * key and run the same code.
  */
 public object MlDsa44 {
     public const val SEED_SIZE: Int = 32
@@ -153,10 +159,31 @@ public object MlDsa44 {
         deterministic: Boolean = false,
     ): ByteArray {
         require(context.size <= MAX_CONTEXT_SIZE) { "ML-DSA context must be at most 255 bytes" }
-        require(privateKey.size == PRIVATE_KEY_SIZE) { "ML-DSA-44 private key must be 2560 bytes" }
+        val key = PrivateKey.fromBytes(privateKey)
+        try {
+            return sign(key, message, context, deterministic)
+        } finally {
+            key.wipe()
+        }
+    }
+
+    /**
+     * ML-DSA.Sign(sk, M, ctx) with a parsed [privateKey]: the same signature as the byte-array
+     * [sign], without decoding the key, moving s1, s2 and t0 to the NTT domain or expanding A
+     * again. Throws [IllegalArgumentException] for a context over 255 bytes and
+     * [IllegalStateException] once the key is wiped.
+     */
+    public fun sign(
+        privateKey: PrivateKey,
+        message: ByteArray,
+        context: ByteArray = ByteArray(0),
+        deterministic: Boolean = false,
+    ): ByteArray {
+        require(context.size <= MAX_CONTEXT_SIZE) { "ML-DSA context must be at most 255 bytes" }
+        val tr = privateKey.liveTr()
         val rnd = if (deterministic) ByteArray(32) else RandomInstance.bytes(32)
         try {
-            return signMu(privateKey, mu(privateKey, 64, message, context), rnd)
+            return signMu(privateKey, mu(tr, 0, message, context), rnd)
         } finally {
             rnd.fill(0)
         }
@@ -170,8 +197,21 @@ public object MlDsa44 {
         context: ByteArray = ByteArray(0),
     ): Boolean {
         if (context.size > MAX_CONTEXT_SIZE || publicKey.size != PUBLIC_KEY_SIZE) return false
-        val tr = Shake.shake256().update(publicKey).squeeze(64)
-        return verifyMu(publicKey, mu(tr, 0, message, context), signature)
+        return verify(PublicKey.fromBytes(publicKey), message, signature, context)
+    }
+
+    /**
+     * ML-DSA.Verify(pk, M, sigma, ctx) with a parsed [publicKey]: the same answer as the
+     * byte-array [verify], without hashing the key, decoding t1 or expanding A again.
+     */
+    public fun verify(
+        publicKey: PublicKey,
+        message: ByteArray,
+        signature: ByteArray,
+        context: ByteArray = ByteArray(0),
+    ): Boolean {
+        if (context.size > MAX_CONTEXT_SIZE) return false
+        return verifyMu(publicKey, mu(publicKey.tr, 0, message, context), signature)
     }
 
     /**
@@ -199,11 +239,24 @@ public object MlDsa44 {
         messagePrime: ByteArray,
         rnd: ByteArray,
     ): ByteArray {
-        require(privateKey.size == PRIVATE_KEY_SIZE) { "ML-DSA-44 private key must be 2560 bytes" }
+        val key = PrivateKey.fromBytes(privateKey)
+        try {
+            return signInternal(key, messagePrime, rnd)
+        } finally {
+            key.wipe()
+        }
+    }
+
+    /** ML-DSA.Sign_internal(sk, M', rnd) with a parsed [privateKey]. */
+    internal fun signInternal(
+        privateKey: PrivateKey,
+        messagePrime: ByteArray,
+        rnd: ByteArray,
+    ): ByteArray {
         val mu =
             Shake
                 .shake256()
-                .update(privateKey, 64, 64)
+                .update(privateKey.liveTr())
                 .update(messagePrime)
                 .squeeze(64)
         return signMu(privateKey, mu, rnd)
@@ -217,10 +270,25 @@ public object MlDsa44 {
     ): ByteArray {
         require(privateKey.size == PRIVATE_KEY_SIZE) { "ML-DSA-44 private key must be 2560 bytes" }
         require(mu.size == 64 && rnd.size == 32)
-        val rho = privateKey.copyOfRange(0, 32)
-        val s1 = Array(L) { IntArray(N) }
-        val s2 = Array(K) { IntArray(N) }
-        val t0 = Array(K) { IntArray(N) }
+        val key = PrivateKey.fromBytes(privateKey)
+        try {
+            return signMu(key, mu, rnd)
+        } finally {
+            key.wipe()
+        }
+    }
+
+    /** Sign_internal from mu with a parsed [privateKey]: s1, s2, t0 and A already in the NTT domain. */
+    internal fun signMu(
+        privateKey: PrivateKey,
+        mu: ByteArray,
+        rnd: ByteArray,
+    ): ByteArray {
+        require(mu.size == 64 && rnd.size == 32)
+        val s1 = privateKey.liveS1()
+        val s2 = privateKey.s2Hat
+        val t0 = privateKey.t0Hat
+        val a = privateKey.aHat
         val rhoPrime = ByteArray(64)
         val y = Array(L) { IntArray(N) }
         val z = Array(L) { IntArray(N) }
@@ -229,39 +297,18 @@ public object MlDsa44 {
         val h = Array(K) { IntArray(N) }
         val cp = IntArray(N)
         val w1Packed = ByteArray(K * W1_BYTES)
-        // Everything secret is unpacked inside the try, so a malformed key that fails a
-        // require halfway still has its partial s1 and s2 wiped.
         try {
-            var off = 128
-            for (i in 0 until L) {
-                unpackEta(s1[i], privateKey, off)
-                off += ETA_BYTES
-            }
-            for (i in 0 until K) {
-                unpackEta(s2[i], privateKey, off)
-                off += ETA_BYTES
-            }
-            for (i in 0 until K) {
-                MlDsaPoly.unpackBits(t0[i], privateKey, off, 13)
-                for (j in 0 until N) t0[i][j] = (1 shl (D - 1)) - t0[i][j]
-                off += T0_BYTES
-            }
             // rho'' = H(K || rnd || mu, 64); the sponge held K, so it is wiped.
             val hp = Shake.shake256()
             try {
                 hp
-                    .update(privateKey, 32, 32)
+                    .update(privateKey.key)
                     .update(rnd)
                     .update(mu)
                     .squeeze(rhoPrime)
             } finally {
                 hp.reset()
             }
-
-            val a = expandA(rho)
-            for (p in s1) MlDsaPoly.ntt(p)
-            for (p in s2) MlDsaPoly.ntt(p)
-            for (p in t0) MlDsaPoly.ntt(p)
 
             val sig = ByteArray(SIGNATURE_SIZE)
             var nonce = 0
@@ -334,9 +381,6 @@ public object MlDsa44 {
             }
         } finally {
             rhoPrime.fill(0)
-            for (p in s1) p.fill(0)
-            for (p in s2) p.fill(0)
-            for (p in t0) p.fill(0)
             for (p in y) p.fill(0)
             for (p in z) p.fill(0)
             for (p in w0) p.fill(0)
@@ -354,11 +398,19 @@ public object MlDsa44 {
         signature: ByteArray,
     ): Boolean {
         if (publicKey.size != PUBLIC_KEY_SIZE) return false
-        val tr = Shake.shake256().update(publicKey).squeeze(64)
+        return verifyInternal(PublicKey.fromBytes(publicKey), messagePrime, signature)
+    }
+
+    /** ML-DSA.Verify_internal(pk, M', sigma) with a parsed [publicKey]. */
+    internal fun verifyInternal(
+        publicKey: PublicKey,
+        messagePrime: ByteArray,
+        signature: ByteArray,
+    ): Boolean {
         val mu =
             Shake
                 .shake256()
-                .update(tr)
+                .update(publicKey.tr)
                 .update(messagePrime)
                 .squeeze(64)
         return verifyMu(publicKey, mu, signature)
@@ -371,8 +423,17 @@ public object MlDsa44 {
         signature: ByteArray,
     ): Boolean {
         if (publicKey.size != PUBLIC_KEY_SIZE || signature.size != SIGNATURE_SIZE || mu.size != 64) return false
-        val rho = publicKey.copyOfRange(0, 32)
-        val t1 = Array(K) { IntArray(N).also { p -> MlDsaPoly.unpackBits(p, publicKey, 32 + it * T1_BYTES, 10) } }
+        return verifyMu(PublicKey.fromBytes(publicKey), mu, signature)
+    }
+
+    /** Verify_internal from mu with a parsed [publicKey]: t1 and A already in the NTT domain. */
+    internal fun verifyMu(
+        publicKey: PublicKey,
+        mu: ByteArray,
+        signature: ByteArray,
+    ): Boolean {
+        if (signature.size != SIGNATURE_SIZE || mu.size != 64) return false
+        val t1 = publicKey.t1Hat
 
         val cTilde = signature.copyOfRange(0, CTILDE_BYTES)
         val z = Array(L) { IntArray(N) }
@@ -386,7 +447,7 @@ public object MlDsa44 {
 
         val cp = IntArray(N)
         MlDsaPoly.challenge(cp, cTilde, TAU)
-        val a = expandA(rho)
+        val a = publicKey.aHat
         for (p in z) MlDsaPoly.ntt(p)
         MlDsaPoly.ntt(cp)
 
@@ -395,8 +456,6 @@ public object MlDsa44 {
         val ct1 = IntArray(N)
         for (i in 0 until K) {
             MlDsaPoly.pointwiseAcc(w1, a[i], z)
-            MlDsaPoly.shiftl(t1[i])
-            MlDsaPoly.ntt(t1[i])
             MlDsaPoly.pointwise(ct1, cp, t1[i])
             MlDsaPoly.sub(w1, w1, ct1)
             MlDsaPoly.reduce(w1)
@@ -412,6 +471,151 @@ public object MlDsa44 {
                 .update(w1Packed)
                 .squeeze(CTILDE_BYTES)
         return again.contentEquals(cTilde)
+    }
+
+    /**
+     * A parsed ML-DSA-44 public key: tr = H(pk, 64), t1 decoded, scaled by 2^d and moved to
+     * the NTT domain, and the matrix A-hat expanded from rho, so each [verify] skips them. It
+     * holds 20 polynomials of 256 `Int`s (20 KiB: A-hat is 16 of them) beside its 1,312-byte
+     * encoding. Public data, immutable: share it between threads freely.
+     */
+    public class PublicKey internal constructor(
+        private val encoded: ByteArray,
+        internal val tr: ByteArray,
+        internal val t1Hat: Array<IntArray>,
+        internal val aHat: Array<Array<IntArray>>,
+    ) {
+        /** Room for a platform backend's own key object; null where the Kotlin code does the work. */
+        @Volatile
+        internal var platformKey: Any? = null
+
+        /** The 1,312-byte encoding rho || t1, a copy. */
+        public fun toByteArray(): ByteArray = encoded.copyOf()
+
+        override fun toString(): String = "MlDsa44.PublicKey(<$PUBLIC_KEY_SIZE bytes>)"
+
+        public companion object {
+            /** Parses a 1,312-byte public key; throws [IllegalArgumentException] for any other length. */
+            public fun fromBytes(publicKey: ByteArray): PublicKey {
+                require(publicKey.size == PUBLIC_KEY_SIZE) { "ML-DSA-44 public key must be 1312 bytes" }
+                val t1 =
+                    Array(K) {
+                        IntArray(N).also { p ->
+                            MlDsaPoly.unpackBits(p, publicKey, 32 + it * T1_BYTES, 10)
+                            MlDsaPoly.shiftl(p)
+                            MlDsaPoly.ntt(p)
+                        }
+                    }
+                val tr = Shake.shake256().update(publicKey).squeeze(64)
+                return PublicKey(publicKey.copyOf(), tr, t1, expandA(publicKey.copyOfRange(0, 32)))
+            }
+        }
+    }
+
+    /**
+     * A parsed ML-DSA-44 private key: s1, s2 and t0 decoded and moved to the NTT domain, the
+     * matrix A-hat expanded from rho, and K and tr split out, so each [sign] skips them. It
+     * holds 28 polynomials of 256 `Int`s (28 KiB: A-hat is 16 of them, s1-hat, s2-hat and
+     * t0-hat 12) beside a copy of its 2,560-byte encoding.
+     *
+     * It holds secrets: [wipe] (or [close], for `use { }`) zeroes s1-hat, s2-hat, t0-hat, K and
+     * the encoding, after which [sign] and [toByteArray] throw [IllegalStateException].
+     * Signatures may be made on several threads at once; [wipe] must not race them.
+     */
+    public class PrivateKey internal constructor(
+        private val encoded: ByteArray,
+        internal val key: ByteArray,
+        private val tr: ByteArray,
+        private val s1Hat: Array<IntArray>,
+        internal val s2Hat: Array<IntArray>,
+        internal val t0Hat: Array<IntArray>,
+        internal val aHat: Array<Array<IntArray>>,
+    ) : AutoCloseable {
+        private var wiped = false
+
+        /** Room for a platform backend's own key object; null where the Kotlin code does the work. */
+        @Volatile
+        internal var platformKey: Any? = null
+
+        internal fun liveS1(): Array<IntArray> {
+            check(!wiped) { "ML-DSA-44 private key was wiped" }
+            return s1Hat
+        }
+
+        internal fun liveTr(): ByteArray {
+            check(!wiped) { "ML-DSA-44 private key was wiped" }
+            return tr
+        }
+
+        /** The 2,560-byte encoding (secret), a copy. */
+        public fun toByteArray(): ByteArray {
+            check(!wiped) { "ML-DSA-44 private key was wiped" }
+            return encoded.copyOf()
+        }
+
+        /** Zeroes the secret parts; the key cannot be used afterwards. */
+        public fun wipe() {
+            wiped = true
+            encoded.fill(0)
+            key.fill(0)
+            for (p in s1Hat) p.fill(0)
+            for (p in s2Hat) p.fill(0)
+            for (p in t0Hat) p.fill(0)
+            platformKey = null
+        }
+
+        /** [wipe]. */
+        override fun close(): Unit = wipe()
+
+        override fun toString(): String = "MlDsa44.PrivateKey(<secret>)"
+
+        public companion object {
+            /**
+             * Parses a 2,560-byte private key: throws [IllegalArgumentException] for any other
+             * length or for an s1 or s2 coefficient outside [-eta, eta] (the same checks
+             * [sign] runs).
+             */
+            public fun fromBytes(privateKey: ByteArray): PrivateKey {
+                require(privateKey.size == PRIVATE_KEY_SIZE) { "ML-DSA-44 private key must be 2560 bytes" }
+                val s1 = Array(L) { IntArray(N) }
+                val s2 = Array(K) { IntArray(N) }
+                val t0 = Array(K) { IntArray(N) }
+                // A malformed key that fails a require halfway still has its partial s1 and s2 wiped.
+                try {
+                    var off = 128
+                    for (i in 0 until L) {
+                        unpackEta(s1[i], privateKey, off)
+                        off += ETA_BYTES
+                    }
+                    for (i in 0 until K) {
+                        unpackEta(s2[i], privateKey, off)
+                        off += ETA_BYTES
+                    }
+                    for (i in 0 until K) {
+                        MlDsaPoly.unpackBits(t0[i], privateKey, off, 13)
+                        for (j in 0 until N) t0[i][j] = (1 shl (D - 1)) - t0[i][j]
+                        off += T0_BYTES
+                    }
+                    for (p in s1) MlDsaPoly.ntt(p)
+                    for (p in s2) MlDsaPoly.ntt(p)
+                    for (p in t0) MlDsaPoly.ntt(p)
+                    return PrivateKey(
+                        encoded = privateKey.copyOf(),
+                        key = privateKey.copyOfRange(32, 64),
+                        tr = privateKey.copyOfRange(64, 128),
+                        s1Hat = s1,
+                        s2Hat = s2,
+                        t0Hat = t0,
+                        aHat = expandA(privateKey.copyOfRange(0, 32)),
+                    )
+                } catch (e: Throwable) {
+                    for (p in s1) p.fill(0)
+                    for (p in s2) p.fill(0)
+                    for (p in t0) p.fill(0)
+                    throw e
+                }
+            }
+        }
     }
 
     private fun expandA(rho: ByteArray): Array<Array<IntArray>> = Array(K) { i -> Array(L) { j -> IntArray(N).also { MlDsaPoly.uniform(it, rho, (i shl 8) + j) } } }

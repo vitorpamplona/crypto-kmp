@@ -153,6 +153,41 @@ class PostQuantumJvmTest {
         assertContentEquals(Inputs.hpkeMessage, bc.hpkeX25519Open())
     }
 
+    /** The *Prepared rows (parsed keys) do the byte rows' work: same bytes, and Bouncy Castle opens what they make. */
+    @Test
+    fun preparedKeys() {
+        val m = ByteArray(32) { (it + 9).toByte() }
+        assertContentEquals(
+            MlKem768.encapsulate(kmp.mlKem.encapsulationKey, m).ciphertext,
+            MlKem768.encapsulate(kmp.mlKemEncapsulationKey, m).ciphertext,
+        )
+        val fresh = MlKem768.encapsulate(kmp.mlKemEncapsulationKey)
+        assertContentEquals(fresh.sharedSecret, MLKEMExtractor(bc.mlKemPrivate).extractSecret(fresh.ciphertext))
+        assertContentEquals(kmp.mlKem768Decaps(), kmp.mlKem768DecapsPrepared())
+        assertEquals(MlKem768.CIPHERTEXT_SIZE, kmp.mlKem768EncapsPrepared().size)
+
+        assertContentEquals(
+            MlDsa44.sign(kmp.mlDsa.privateKey, Inputs.message1k, deterministic = true),
+            MlDsa44.sign(kmp.mlDsaPrivateKey, Inputs.message1k, deterministic = true),
+        )
+        assertTrue(bc.mlDsa44VerifyOf(kmp.mlDsa44SignPrepared()))
+        assertTrue(kmp.mlDsa44VerifyPrepared())
+
+        val xFresh = XWing.encapsulate(kmp.xWingPublicKey)
+        assertContentEquals(xFresh.sharedSecret, XWingKEMExtractor(bc.xWingPrivate).extractSecret(xFresh.ciphertext))
+        assertContentEquals(kmp.xWingDecaps(), kmp.xWingDecapsPrepared())
+        assertEquals(XWing.CIPHERTEXT_SIZE, kmp.xWingEncapsPrepared().size)
+
+        val randomness = ByteArray(64) { (it + 13).toByte() }
+        val (enc, ctx) = kmp.hpkeXWing.setupSender(kmp.hpkeXWingPublicKey, Inputs.hpkeInfo, randomness)
+        val bcCtx = bc.hpkeXWing.setupBaseS(bc.hpkeXWingKeys.public, Inputs.hpkeInfo, randomness)
+        assertContentEquals(bcCtx.encapsulation, enc)
+        assertContentEquals(bcCtx.seal(Inputs.aad, Inputs.hpkeMessage), ctx.seal(Inputs.aad, Inputs.hpkeMessage))
+        val sealed = kmp.hpkeXWing.seal(kmp.hpkeXWingPublicKey, Inputs.hpkeInfo, Inputs.aad, Inputs.hpkeMessage)
+        assertContentEquals(Inputs.hpkeMessage, bc.openFull(bc.hpkeXWing, bc.hpkeXWingKeys, arrayOf(sealed.ciphertext, sealed.enc)))
+        assertContentEquals(Inputs.hpkeMessage, kmp.hpkeXWingOpenPrepared())
+    }
+
     /** The values benchmark-native's Rust tests (tests/same_output.rs) pin, from crypto-kmp. */
     @Test
     fun fingerprintsForTheNativeBenchmark() {
