@@ -60,3 +60,19 @@ internal actual fun mul64(
  * the same path for every input.
  */
 internal actual fun widen(x: Int): Long = x.toUnsignedLong() - ((x ushr 31).toLong() shl 32)
+
+/** [mulHi32]: `Math.imul` and 32-bit operations, no emulated `Long` and no branch on the values. */
+@Suppress("NOTHING_TO_INLINE")
+internal actual inline fun mulHi(
+    a: Int,
+    b: Int,
+): Int = mulHi32(a, b)
+
+/** [montgomeryMul32]: `Math.imul` and 32-bit operations, no emulated `Long` and no branch on the values. */
+@Suppress("NOTHING_TO_INLINE")
+internal actual inline fun montgomeryMul(
+    a: Int,
+    b: Int,
+    m: Int,
+    mInv: Int,
+): Int = montgomeryMul32(a, b, m, mInv)

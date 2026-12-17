@@ -20,7 +20,7 @@
  */
 package com.vitorpamplona.crypto.mlkem
 
-import com.vitorpamplona.crypto.mul64
+import com.vitorpamplona.crypto.mulHi
 import com.vitorpamplona.crypto.sha3.Shake
 
 /*
@@ -302,9 +302,10 @@ internal object MlKemPoly {
         for (j in 0 until N / 4) {
             for (k in 0 until 4) {
                 val u = csubToPositive(a[4 * j + k])
-                // ((u << 10) + q/2) / q, by a 64-bit multiplication (no division on a secret).
-                val d0 = ((u shl 10) + 1665).toLong()
-                t[k] = (mul64(d0, 1290167L) ushr 32).toInt() and 0x3FF
+                // ((u << 10) + q/2) / q, by the high half of a 64-bit product (no division on a
+                // secret): d0 < 2^22 and 1290167 < 2^21, so the product is non-negative.
+                val d0 = (u shl 10) + 1665
+                t[k] = mulHi(d0, 1290167) and 0x3FF
             }
             val o = off + 5 * j
             out[o] = t[0].toByte()
