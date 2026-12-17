@@ -21,6 +21,7 @@
 package com.vitorpamplona.crypto.mlkem
 
 import com.vitorpamplona.crypto.GivenBytes
+import com.vitorpamplona.crypto.JcaCheckVectors
 import com.vitorpamplona.crypto.JcaKey
 import com.vitorpamplona.crypto.KotlinOnly
 import com.vitorpamplona.crypto.PlatformKey
@@ -67,12 +68,15 @@ internal class JcaMlKem768 private constructor(
     private var canDecapsulate = false
     private var canDecapsulateFromSeed = false
     private var canGenerate = false
+    private var rejectsBadKeys = false
+
+    override val checksKeys: Boolean get() = rejectsBadKeys
 
     override fun encapsulationKey(encapsulationKey: ByteArray): PlatformKey? = if (!canEncapsulate) null else jcaOrNull { importPublic(encapsulationKey) }
 
-    override fun decapsulationKey(decapsulationKey: ByteArray): PlatformKey? = if (!canDecapsulate) null else jcaOrNull { importPrivate(PKCS8_EXPANDED, decapsulationKey) }
+    override fun decapsulationKey(decapsulationKey: ByteArray): PlatformKey? = if (!canDecapsulate) null else jcaOrNull { decapsulatorOf(importPrivate(PKCS8_EXPANDED, decapsulationKey)) }
 
-    override fun decapsulationKeyFromSeed(seed: ByteArray): PlatformKey? = if (!canDecapsulateFromSeed) null else jcaOrNull { importPrivate(PKCS8_SEED, seed) }
+    override fun decapsulationKeyFromSeed(seed: ByteArray): PlatformKey? = if (!canDecapsulateFromSeed) null else jcaOrNull { decapsulatorOf(importPrivate(PKCS8_SEED, seed)) }
 
     override fun encapsulationKeyFromSeed(seed: ByteArray): ByteArray? = if (!canGenerate) null else jcaOrNull { generate(seed) }
 
@@ -86,15 +90,36 @@ internal class JcaMlKem768 private constructor(
         ciphertext: ByteArray,
     ): ByteArray? = if (!canDecapsulate && !canDecapsulateFromSeed) null else jcaOrNull { decapsulateWith(key, ciphertext) }
 
+    /**
+     * A decapsulation key and its KEM.Decapsulator, made once: the JDK runs FIPS 203's hash check
+     * when it makes one, and a Decapsulator is immutable and safe to share between threads, so a
+     * prepared key reuses it. [destroy] destroys the key.
+     */
+    internal class Decapsulator(
+        val key: PrivateKey,
+        val decapsulator: Any,
+    ) : PlatformKey {
+        override fun destroy() = destroyQuietly(key)
+    }
+
+    private fun decapsulatorOf(key: PrivateKey): Decapsulator =
+        try {
+            Decapsulator(key, checkNotNull(api.newDecapsulator.invoke(kem, key)))
+        } catch (e: Throwable) {
+            destroyQuietly(key)
+            throw e
+        }
+
     private fun importPublic(ek: ByteArray): JcaKey = JcaKey(KeyFactory.getInstance("ML-KEM", provider).generatePublic(X509EncodedKeySpec(X509 + ek)))
 
     private fun importPrivate(
         prefix: ByteArray,
         material: ByteArray,
-    ): JcaKey {
+    ): PrivateKey {
+        // PKCS8EncodedKeySpec keeps a copy of its own, which nothing can wipe; ours is wiped.
         val der = prefix + material
         try {
-            return JcaKey(KeyFactory.getInstance("ML-KEM", provider).generatePrivate(PKCS8EncodedKeySpec(der)))
+            return KeyFactory.getInstance("ML-KEM", provider).generatePrivate(PKCS8EncodedKeySpec(der))
         } finally {
             der.fill(0)
         }
@@ -119,7 +144,7 @@ internal class JcaMlKem768 private constructor(
         val publicKey = (key as? JcaKey)?.key as? PublicKey ?: return null
         val random = GivenBytes(m)
         val encapsulated = api.encapsulate.invoke(api.newEncapsulator.invoke(kem, publicKey, random))
-        val sharedSecret = (api.key.invoke(encapsulated) as SecretKey).encoded
+        val sharedSecret = secretBytes(api.key.invoke(encapsulated) as SecretKey)
         val ciphertext = api.encapsulation.invoke(encapsulated) as ByteArray
         if (!random.allUsed || sharedSecret.size != MlKem768.SHARED_SECRET_SIZE || ciphertext.size != MlKem768.CIPHERTEXT_SIZE) {
             sharedSecret.fill(0)
@@ -132,46 +157,72 @@ internal class JcaMlKem768 private constructor(
         key: PlatformKey,
         ciphertext: ByteArray,
     ): ByteArray? {
-        val privateKey = (key as? JcaKey)?.key as? PrivateKey ?: return null
-        val secret = api.decapsulate.invoke(api.newDecapsulator.invoke(kem, privateKey), ciphertext) as SecretKey
-        return secret.encoded.takeIf { it.size == MlKem768.SHARED_SECRET_SIZE }
+        val decapsulator = (key as? Decapsulator)?.decapsulator ?: return null
+        val secret = secretBytes(api.decapsulate.invoke(decapsulator, ciphertext) as SecretKey)
+        if (secret.size == MlKem768.SHARED_SECRET_SIZE) return secret
+        secret.fill(0)
+        return null
     }
 
+    /** The shared secret's bytes, a copy; the provider's key object is destroyed where it can be. */
+    private fun secretBytes(secret: SecretKey): ByteArray =
+        try {
+            secret.encoded
+        } finally {
+            destroyQuietly(secret)
+        }
+
     /**
-     * Turns on each operation whose output for fixed inputs matches the Kotlin code's: an
-     * encapsulation with a given m; its decapsulation, and that of a tampered ciphertext (the
-     * implicit rejection), from the expanded key and from the seed; the public key of a seed.
-     * True when any passed.
+     * Turns on each operation whose output for fixed inputs matches the Kotlin code's, kept in
+     * [JcaCheckVectors] so that no Kotlin ML-KEM runs here: an encapsulation with a given m; the
+     * decapsulation of its ciphertext, and of a tampered one (the implicit rejection), from the
+     * expanded key and from the seed; the public key of a seed. Then [checksKeys] if the provider
+     * also refuses, on every operation that passed, an ek with a coefficient equal to q and a dk
+     * whose H(ek) is off by a bit. True when any operation passed.
      */
     private fun check(): Boolean {
-        val seed = ByteArray(MlKem768.SEED_SIZE) { (it * 7 + 3).toByte() }
-        val m = ByteArray(MlKem768.ENCAPSULATION_RANDOMNESS_SIZE) { (it * 5 + 1).toByte() }
-        val pair = KotlinOnly.run { MlKem768.keyPairFromSeed(seed) }
-        val expected = KotlinOnly.run { MlKem768.encapsulate(pair.encapsulationKey, m) }
-        val tampered = expected.ciphertext.copyOf().also { it[100] = (it[100].toInt() xor 4).toByte() }
-        val rejected = KotlinOnly.run { MlKem768.decapsulate(pair.decapsulationKey, tampered) }
+        val seed = JcaCheckVectors.mlKemSeed()
+        val m = JcaCheckVectors.mlKemRandomness()
+        val dk = JcaCheckVectors.mlKemDecapsulationKey()
+        val ek = dk.copyOfRange(EK_OFFSET, EK_OFFSET + MlKem768.ENCAPSULATION_KEY_SIZE)
+        val ciphertext = JcaCheckVectors.mlKemCiphertext()
+        val tampered = ciphertext.copyOf().also { it[100] = (it[100].toInt() xor 4).toByte() }
 
         canEncapsulate =
             detectOrNull {
-                val got = encapsulateWith(importPublic(pair.encapsulationKey), m)
-                got != null && got.ciphertext.contentEquals(expected.ciphertext) && got.sharedSecret.contentEquals(expected.sharedSecret)
+                val got = encapsulateWith(importPublic(ek), m)
+                got != null && got.ciphertext.contentEquals(ciphertext) && JcaCheckVectors.sha256(got.sharedSecret).contentEquals(JcaCheckVectors.mlKemSharedSecretSha256)
             } == true
-        canDecapsulate = decapsulates(detectOrNull { importPrivate(PKCS8_EXPANDED, pair.decapsulationKey) }, expected, tampered, rejected)
-        canDecapsulateFromSeed = decapsulates(detectOrNull { importPrivate(PKCS8_SEED, seed) }, expected, tampered, rejected)
-        canGenerate = detectOrNull { generate(seed) }?.contentEquals(pair.encapsulationKey) == true
+        canDecapsulate = decapsulates(detectOrNull { decapsulatorOf(importPrivate(PKCS8_EXPANDED, dk)) }, ciphertext, tampered)
+        canDecapsulateFromSeed = decapsulates(detectOrNull { decapsulatorOf(importPrivate(PKCS8_SEED, seed)) }, ciphertext, tampered)
+        canGenerate = detectOrNull { generate(seed) }?.contentEquals(ek) == true
+
+        // A coefficient of q (3,329 = 0xd01) in t-hat's first slot, and a flipped H(ek) bit.
+        val badEk =
+            ek.copyOf().also {
+                it[0] = 0x01
+                it[1] = ((it[1].toInt() and 0xf0) or 0x0d).toByte()
+            }
+        val badDk = dk.copyOf().also { it[HASH_OFFSET] = (it[HASH_OFFSET].toInt() xor 1).toByte() }
+        rejectsBadKeys = (canEncapsulate || canDecapsulate) &&
+            (!canEncapsulate || detectOrNull { encapsulateWith(importPublic(badEk), m) } == null) &&
+            (!canDecapsulate || detectOrNull { decapsulateWith(decapsulatorOf(importPrivate(PKCS8_EXPANDED, badDk)), ciphertext) } == null)
         return canEncapsulate || canDecapsulate || canDecapsulateFromSeed || canGenerate
     }
 
     private fun decapsulates(
         key: PlatformKey?,
-        expected: MlKemEncapsulation,
+        ciphertext: ByteArray,
         tampered: ByteArray,
-        rejected: ByteArray,
     ): Boolean =
         key != null &&
             detectOrNull {
-                decapsulateWith(key, expected.ciphertext)?.contentEquals(expected.sharedSecret) == true &&
-                    decapsulateWith(key, tampered)?.contentEquals(rejected) == true
+                val shared = decapsulateWith(key, ciphertext)
+                val rejected = decapsulateWith(key, tampered)
+                shared != null &&
+                    rejected != null &&
+                    JcaCheckVectors.sha256(shared).contentEquals(JcaCheckVectors.mlKemSharedSecretSha256) &&
+                    JcaCheckVectors.sha256(rejected).contentEquals(JcaCheckVectors.mlKemRejectedSha256)
             } == true
 
     /** Which operations passed [check], for tests. */
@@ -222,6 +273,10 @@ internal class JcaMlKem768 private constructor(
         private val PKCS8_SEED = hexBytes("3054020100300b060960864801650304040204428040")
         private val PKCS8_EXPANDED = hexBytes("30820978020100300b06096086480165030404020482096404820960")
 
+        /** Where a decapsulation key holds ek, and H(ek) after it. */
+        private const val EK_OFFSET = 1152
+        private const val HASH_OFFSET = EK_OFFSET + MlKem768.ENCAPSULATION_KEY_SIZE
+
         /**
          * The providers worth calling, by how they compare with the Kotlin implementation:
          * OpenJDK's SunJCE from Java 21, about twice as fast as the Kotlin code on 21.0.13 and 25
@@ -246,8 +301,10 @@ internal class JcaMlKem768 private constructor(
 
         /** The first candidate that is present, worth it, and passes [check]; else null. */
         fun find(): JcaMlKem768? =
-            CANDIDATES.firstNotNullOfOrNull { (name, worthIt) ->
-                Security.getProvider(name)?.takeIf { worthIt() }?.let { forProvider(it) }
+            detectOrNull {
+                CANDIDATES.firstNotNullOfOrNull { (name, worthIt) ->
+                    Security.getProvider(name)?.takeIf { worthIt() }?.let { forProvider(it) }
+                }
             }
 
         /** The backend over [provider] with the operations that passed [check], or null if none did. */

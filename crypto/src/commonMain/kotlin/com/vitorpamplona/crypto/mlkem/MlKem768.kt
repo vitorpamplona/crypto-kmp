@@ -163,6 +163,12 @@ public object MlKem768 {
         randomness: ByteArray,
     ): MlKemEncapsulation {
         require(randomness.size == ENCAPSULATION_RANDOMNESS_SIZE) { "ML-KEM randomness must be 32 bytes" }
+        // A backend that runs §7.2 itself takes the bytes unchecked, and refuses an invalid key:
+        // fromBytes then throws, as it does for a key of the wrong size.
+        platformMlKem768?.takeIf { it.checksKeys }?.let { backend ->
+            if (encapsulationKey.size == ENCAPSULATION_KEY_SIZE) backend.encapsulate(encapsulationKey, randomness)?.let { return it }
+            return encapsulateKotlin(EncapsulationKey.fromBytes(encapsulationKey), randomness)
+        }
         return encapsulate(EncapsulationKey.fromBytes(encapsulationKey), randomness)
     }
 
@@ -192,6 +198,14 @@ public object MlKem768 {
             val handle = encapsulationKey.platform.get(backend) { backend.encapsulationKey(encapsulationKey.encoded) }
             if (handle != null) backend.encapsulate(handle, randomness)?.let { return it }
         }
+        return encapsulateKotlin(encapsulationKey, randomness)
+    }
+
+    /** Encaps_internal on the Kotlin code, for a valid key and a 32-byte [randomness]. */
+    private fun encapsulateKotlin(
+        encapsulationKey: EncapsulationKey,
+        randomness: ByteArray,
+    ): MlKemEncapsulation {
         // (K, r) = G(m || H(ek)), hashed in pieces: no copy of m to wipe.
         val g = sha3(SHA3_512_RATE, 64, randomness, encapsulationKey.hash)
         val r = g.copyOfRange(32, 64)
@@ -214,10 +228,11 @@ public object MlKem768 {
         ciphertext: ByteArray,
     ): ByteArray {
         require(ciphertext.size == CIPHERTEXT_SIZE) { "ML-KEM-768 ciphertext must be 1088 bytes" }
-        // A platform backend parses the bytes itself; an invalid key falls through to fromBytes,
-        // which throws.
+        // A platform backend parses the bytes itself, after the §7.3 hash check unless it runs
+        // that check too; an invalid key falls through to fromBytes, which throws.
         platformMlKem768?.let { backend ->
-            if (isValidDecapsulationKey(decapsulationKey)) backend.decapsulate(decapsulationKey, ciphertext)?.let { return it }
+            val take = if (backend.checksKeys) decapsulationKey.size == DECAPSULATION_KEY_SIZE else isValidDecapsulationKey(decapsulationKey)
+            if (take) backend.decapsulate(decapsulationKey, ciphertext)?.let { return it }
         }
         val key = DecapsulationKey.fromBytes(decapsulationKey)
         try {

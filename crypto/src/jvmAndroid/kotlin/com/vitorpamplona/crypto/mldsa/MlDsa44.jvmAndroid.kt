@@ -21,6 +21,7 @@
 package com.vitorpamplona.crypto.mldsa
 
 import com.vitorpamplona.crypto.GivenBytes
+import com.vitorpamplona.crypto.JcaCheckVectors
 import com.vitorpamplona.crypto.JcaKey
 import com.vitorpamplona.crypto.KotlinOnly
 import com.vitorpamplona.crypto.PlatformKey
@@ -63,11 +64,13 @@ internal class JcaMlDsa44 private constructor(
     override fun publicKey(publicKey: ByteArray): PlatformKey? = if (!canVerify) null else jcaOrNull { importPublic(publicKey) }
 
     /**
-     * OpenJDK's SUN expands A on every verification: with a parsed key the Kotlin code, which
-     * keeps A, took half its time on JBR 25 and OpenJDK 21 (BENCHMARKS.md, "Prepared keys").
-     * BoringSSL's (Android) was not measured and keeps the key.
+     * Only Android's platform provider verifies with parsed keys. OpenJDK's SUN expands A on
+     * every verification: with a parsed key the Kotlin code, which keeps A, took half its time
+     * on JBR 25 and OpenJDK 21 (BENCHMARKS.md, "Prepared keys"). A bundled Conscrypt on HotSpot
+     * took 48 µs where the Kotlin code took 35. AndroidOpenSSL (BoringSSL, native) is likely
+     * faster than the Kotlin code on ART, but that is not measured on a device yet.
      */
-    override val verifiesParsedKeys: Boolean = provider.name != "SUN"
+    override val verifiesParsedKeys: Boolean = provider.name == "AndroidOpenSSL"
 
     override fun sign(
         key: PlatformKey,
@@ -82,6 +85,7 @@ internal class JcaMlDsa44 private constructor(
     ): Boolean? = if (!canVerify) null else jcaOrNull { verifyWith(key, message, signature) }
 
     private fun importPrivate(sk: ByteArray): JcaKey {
+        // PKCS8EncodedKeySpec keeps a copy of its own, which nothing can wipe; ours is wiped.
         val der = PKCS8_EXPANDED + sk
         try {
             return JcaKey(KeyFactory.getInstance("ML-DSA", provider).generatePrivate(PKCS8EncodedKeySpec(der)))
@@ -121,25 +125,23 @@ internal class JcaMlDsa44 private constructor(
     /**
      * Turns on signing if the provider's deterministic and hedged signatures of a fixed message
      * match the Kotlin code's, and verification if it accepts that signature and rejects it with
-     * one bit flipped or under another message. True when either passed.
+     * one bit flipped or under another message. The Kotlin answers are kept in
+     * [JcaCheckVectors], so no Kotlin ML-DSA runs here. True when either passed.
      */
     private fun check(): Boolean {
-        val pair = KotlinOnly.run { MlDsa44.keyPairFromSeed(ByteArray(MlDsa44.SEED_SIZE) { (it * 9 + 2).toByte() }) }
-        val message = ByteArray(77) { (it * 13 + 5).toByte() }
-        val rnd = ByteArray(32) { (it * 3 + 11).toByte() }
-        val deterministic = KotlinOnly.run { MlDsa44.sign(pair.privateKey, message, deterministic = true) }
-        // M' = 0 || |ctx| = 0 || M (FIPS 204 Algorithm 2) for the hedged one.
-        val hedged = KotlinOnly.run { MlDsa44.signInternal(pair.privateKey, byteArrayOf(0, 0) + message, rnd) }
+        val privateKey = JcaCheckVectors.mlDsaPrivateKey()
+        val message = JcaCheckVectors.mlDsaMessage()
+        val deterministic = JcaCheckVectors.mlDsaDeterministicSignature()
 
         canSign =
             detectOrNull {
-                val key = importPrivate(pair.privateKey)
+                val key = importPrivate(privateKey)
                 signWith(key, message, ByteArray(32))?.contentEquals(deterministic) == true &&
-                    signWith(key, message, rnd)?.contentEquals(hedged) == true
+                    signWith(key, message, JcaCheckVectors.mlDsaRnd())?.let(JcaCheckVectors::sha256)?.contentEquals(JcaCheckVectors.mlDsaHedgedSha256) == true
             } == true
         canVerify =
             detectOrNull {
-                val key = importPublic(pair.publicKey)
+                val key = importPublic(JcaCheckVectors.mlDsaPublicKey())
                 val flipped = deterministic.copyOf().also { it[500] = (it[500].toInt() xor 1).toByte() }
                 verifyWith(key, message, deterministic) == true &&
                     verifyWith(key, message, flipped) == false &&
@@ -185,8 +187,10 @@ internal class JcaMlDsa44 private constructor(
 
         /** The first candidate that is present, worth it, and passes [check]; else null. */
         fun find(): JcaMlDsa44? =
-            CANDIDATES.firstNotNullOfOrNull { (name, worthIt) ->
-                Security.getProvider(name)?.takeIf { worthIt() }?.let { forProvider(it) }
+            detectOrNull {
+                CANDIDATES.firstNotNullOfOrNull { (name, worthIt) ->
+                    Security.getProvider(name)?.takeIf { worthIt() }?.let { forProvider(it) }
+                }
             }
 
         /** The backend over [provider] with the operations that passed [check], or null if none did. */

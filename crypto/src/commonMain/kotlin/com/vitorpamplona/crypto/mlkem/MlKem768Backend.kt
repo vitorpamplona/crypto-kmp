@@ -21,6 +21,7 @@
 package com.vitorpamplona.crypto.mlkem
 
 import com.vitorpamplona.crypto.PlatformKey
+import com.vitorpamplona.crypto.useOnce
 
 /**
  * A platform's ML-KEM-768, which [MlKem768] (and X-Wing's ML-KEM half) calls in place of the
@@ -53,17 +54,27 @@ internal interface MlKem768Backend {
         key: PlatformKey,
         ciphertext: ByteArray,
     ): ByteArray?
+
+    /**
+     * Whether the backend runs FIPS 203's key checks itself and returns null for a key that fails
+     * them: an encapsulation key with a coefficient at or above q (§7.2) and a decapsulation key
+     * whose embedded H(ek) does not match (§7.3). The byte-array calls then hand it keys of the
+     * right size unchecked, and the Kotlin code, which throws, answers when it returns null.
+     */
+    val checksKeys: Boolean get() = false
 }
 
+/** [encapsulate] with a key parsed for this call. Sizes are checked; §7.2 is, unless [MlKem768Backend.checksKeys]. */
 internal fun MlKem768Backend.encapsulate(
     encapsulationKey: ByteArray,
     randomness: ByteArray,
-): MlKemEncapsulation? = encapsulationKey(encapsulationKey)?.let { encapsulate(it, randomness) }
+): MlKemEncapsulation? = encapsulationKey(encapsulationKey).useOnce { encapsulate(it, randomness) }
 
+/** [decapsulate] with a key parsed for this call and destroyed afterwards. */
 internal fun MlKem768Backend.decapsulate(
     decapsulationKey: ByteArray,
     ciphertext: ByteArray,
-): ByteArray? = decapsulationKey(decapsulationKey)?.let { decapsulate(it, ciphertext) }
+): ByteArray? = decapsulationKey(decapsulationKey).useOnce { decapsulate(it, ciphertext) }
 
 /** JCA's ML-KEM-768 on the JVM where it is present, agrees and is faster; null runs Kotlin. */
 internal expect val platformMlKem768: MlKem768Backend?

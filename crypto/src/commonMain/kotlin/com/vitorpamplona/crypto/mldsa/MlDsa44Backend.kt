@@ -21,6 +21,7 @@
 package com.vitorpamplona.crypto.mldsa
 
 import com.vitorpamplona.crypto.PlatformKey
+import com.vitorpamplona.crypto.useOnce
 
 /**
  * A platform's ML-DSA-44, which [MlDsa44] calls in place of the Kotlin code for the pure FIPS 204
@@ -57,12 +58,15 @@ internal interface MlDsa44Backend {
     ): Boolean?
 }
 
-/** Null for a [privateKey] whose s1 or s2 is out of range, which only the Kotlin code rejects. */
+/**
+ * [sign] with a key parsed for this call and destroyed afterwards. Null for a [privateKey] whose
+ * s1 or s2 is out of range, which only the Kotlin code rejects.
+ */
 internal fun MlDsa44Backend.sign(
     privateKey: ByteArray,
     message: ByteArray,
     rnd: ByteArray,
-): ByteArray? = if (!etaInRange(privateKey)) null else privateKey(privateKey)?.let { sign(it, message, rnd) }
+): ByteArray? = if (!etaInRange(privateKey)) null else privateKey(privateKey).useOnce { sign(it, message, rnd) }
 
 /**
  * Whether every s1 and s2 coefficient of a 2,560-byte [privateKey] decodes to [-eta, eta], the
@@ -85,7 +89,7 @@ internal fun MlDsa44Backend.verify(
     publicKey: ByteArray,
     message: ByteArray,
     signature: ByteArray,
-): Boolean? = publicKey(publicKey)?.let { verify(it, message, signature) }
+): Boolean? = publicKey(publicKey).useOnce { verify(it, message, signature) }
 
 /** JCA's ML-DSA-44 on the JVM and Android where it is present, agrees and is faster; else null. */
 internal expect val platformMlDsa44: MlDsa44Backend?
