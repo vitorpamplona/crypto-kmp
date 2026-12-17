@@ -72,6 +72,42 @@ abstract class CryptoBenchmark(
     @Test fun ed25519Sign() = measure { ed25519Sign() }
 
     @Test fun ed25519Verify() = measure { ed25519Verify() }
+
+    @Test fun sha3256() = measure { sha3256() }
+
+    @Test fun sha3512() = measure { sha3512() }
+
+    @Test fun shake128() = measure { shake128() }
+
+    @Test fun shake256() = measure { shake256() }
+
+    @Test fun mlKem768KeyGen() = measure { mlKem768KeyGen() }
+
+    @Test fun mlKem768Encaps() = measure { mlKem768Encaps() }
+
+    @Test fun mlKem768Decaps() = measure { mlKem768Decaps() }
+
+    @Test fun mlDsa44KeyGen() = measure { mlDsa44KeyGen() }
+
+    @Test fun mlDsa44Sign() = measure { mlDsa44Sign() }
+
+    @Test fun mlDsa44Verify() = measure { mlDsa44Verify() }
+
+    @Test fun xWingKeyGen() = measure { xWingKeyGen() }
+
+    @Test fun xWingEncaps() = measure { xWingEncaps() }
+
+    @Test fun xWingDecaps() = measure { xWingDecaps() }
+
+    @Test fun hpkeXWingDeriveKeyPair() = measure { hpkeXWingDeriveKeyPair() }
+
+    @Test fun hpkeXWingSeal() = measure { hpkeXWingSeal() }
+
+    @Test fun hpkeXWingOpen() = measure { hpkeXWingOpen() }
+
+    @Test fun hpkeX25519Seal() = measure { hpkeX25519Seal() }
+
+    @Test fun hpkeX25519Open() = measure { hpkeX25519Open() }
 }
 
 @RunWith(AndroidJUnit4::class)

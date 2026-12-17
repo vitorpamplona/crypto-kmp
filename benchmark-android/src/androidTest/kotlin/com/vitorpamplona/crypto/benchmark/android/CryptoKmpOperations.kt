@@ -27,15 +27,39 @@ import com.vitorpamplona.crypto.curve25519.Ed25519
 import com.vitorpamplona.crypto.curve25519.X25519
 import com.vitorpamplona.crypto.digest.DigestInstance
 import com.vitorpamplona.crypto.ec.P256
+import com.vitorpamplona.crypto.hpke.Hpke
+import com.vitorpamplona.crypto.hpke.HpkeAead
+import com.vitorpamplona.crypto.hpke.HpkeKdf
+import com.vitorpamplona.crypto.hpke.HpkeKem
 import com.vitorpamplona.crypto.kdf.Hkdf
 import com.vitorpamplona.crypto.mac.MacInstance
+import com.vitorpamplona.crypto.mldsa.MlDsa44
+import com.vitorpamplona.crypto.mlkem.MlKem768
+import com.vitorpamplona.crypto.xwing.XWing
 import com.vitorpamplona.crypto.sha2.sha256 as sha256Of
+import com.vitorpamplona.crypto.sha3.sha3256 as sha3256Of
+import com.vitorpamplona.crypto.sha3.sha3512 as sha3512Of
+import com.vitorpamplona.crypto.sha3.shake128 as shake128Of
+import com.vitorpamplona.crypto.sha3.shake256 as shake256Of
 
 /** This library's public API, which on Android is JCA where it wins and Kotlin elsewhere. */
 class CryptoKmpOperations : Operations {
     private val nonces = NonceCounter()
     private val ed25519 = Ed25519.keyPairFromSeed(Inputs.ed25519Seed)
     private val ed25519Signature = Ed25519.sign(Inputs.message1k, ed25519.privateKey)
+
+    val mlKem = MlKem768.keyPairFromSeed(Inputs.mlKemSeed)
+    val mlKemCiphertext: ByteArray = MlKem768.encapsulate(mlKem.encapsulationKey).ciphertext
+    val mlDsa = MlDsa44.keyPairFromSeed(Inputs.mlDsaSeed)
+    private val mlDsaSignature = MlDsa44.sign(mlDsa.privateKey, Inputs.message1k)
+    val xWingPublic = XWing.publicKey(Inputs.xWingSeed)
+    val xWingCiphertext: ByteArray = XWing.encapsulate(xWingPublic).ciphertext
+    val hpkeXWing = Hpke(HpkeKem.XWING, HpkeKdf.HKDF_SHA256, HpkeAead.AES_128_GCM)
+    val hpkeX25519 = Hpke(HpkeKem.DHKEM_X25519_HKDF_SHA256, HpkeKdf.HKDF_SHA256, HpkeAead.AES_128_GCM)
+    val hpkeXWingKeys = hpkeXWing.deriveKeyPair(Inputs.hpkeIkm)
+    val hpkeX25519Keys = hpkeX25519.deriveKeyPair(Inputs.hpkeIkm)
+    val hpkeXWingSealed = hpkeXWing.seal(hpkeXWingKeys.second, Inputs.hpkeInfo, Inputs.aad, Inputs.hpkeMessage)
+    val hpkeX25519Sealed = hpkeX25519.seal(hpkeX25519Keys.second, Inputs.hpkeInfo, Inputs.aad, Inputs.hpkeMessage)
 
     override fun sha256() = sha256Of(Inputs.message1k)
 
@@ -73,4 +97,40 @@ class CryptoKmpOperations : Operations {
     override fun ed25519Sign() = Ed25519.sign(Inputs.message1k, ed25519.privateKey)
 
     override fun ed25519Verify() = Ed25519.verify(Inputs.message1k, ed25519Signature, ed25519.publicKey)
+
+    override fun sha3256() = sha3256Of(Inputs.message1k)
+
+    override fun sha3512() = sha3512Of(Inputs.message1k)
+
+    override fun shake128() = shake128Of(Inputs.message1k, 32)
+
+    override fun shake256() = shake256Of(Inputs.message1k, 64)
+
+    override fun mlKem768KeyGen() = MlKem768.keyPairFromSeed(Inputs.mlKemSeed).encapsulationKey
+
+    override fun mlKem768Encaps() = MlKem768.encapsulate(mlKem.encapsulationKey).ciphertext
+
+    override fun mlKem768Decaps() = MlKem768.decapsulate(mlKem.decapsulationKey, mlKemCiphertext)
+
+    override fun mlDsa44KeyGen() = MlDsa44.keyPairFromSeed(Inputs.mlDsaSeed).publicKey
+
+    override fun mlDsa44Sign() = MlDsa44.sign(mlDsa.privateKey, Inputs.message1k)
+
+    override fun mlDsa44Verify() = MlDsa44.verify(mlDsa.publicKey, Inputs.message1k, mlDsaSignature)
+
+    override fun xWingKeyGen() = XWing.publicKey(Inputs.xWingSeed)
+
+    override fun xWingEncaps() = XWing.encapsulate(xWingPublic).ciphertext
+
+    override fun xWingDecaps() = XWing.decapsulate(Inputs.xWingSeed, xWingCiphertext)
+
+    override fun hpkeXWingDeriveKeyPair() = hpkeXWing.deriveKeyPair(Inputs.hpkeIkm).second
+
+    override fun hpkeXWingSeal() = hpkeXWing.seal(hpkeXWingKeys.second, Inputs.hpkeInfo, Inputs.aad, Inputs.hpkeMessage).ciphertext
+
+    override fun hpkeXWingOpen() = hpkeXWing.open(hpkeXWingSealed.enc, hpkeXWingKeys.first, Inputs.hpkeInfo, Inputs.aad, hpkeXWingSealed.ciphertext)
+
+    override fun hpkeX25519Seal() = hpkeX25519.seal(hpkeX25519Keys.second, Inputs.hpkeInfo, Inputs.aad, Inputs.hpkeMessage).ciphertext
+
+    override fun hpkeX25519Open() = hpkeX25519.open(hpkeX25519Sealed.enc, hpkeX25519Keys.first, Inputs.hpkeInfo, Inputs.aad, hpkeX25519Sealed.ciphertext)
 }

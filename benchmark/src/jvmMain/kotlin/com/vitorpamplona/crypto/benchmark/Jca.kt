@@ -27,9 +27,11 @@ import kotlinx.benchmark.State
 import java.math.BigInteger
 import java.security.AlgorithmParameters
 import java.security.KeyFactory
+import java.security.KeyPairGenerator
 import java.security.MessageDigest
 import java.security.PrivateKey
 import java.security.PublicKey
+import java.security.SecureRandom
 import java.security.Signature
 import java.security.spec.ECGenParameterSpec
 import java.security.spec.ECParameterSpec
@@ -40,9 +42,12 @@ import java.security.spec.EdECPoint
 import java.security.spec.EdECPrivateKeySpec
 import java.security.spec.EdECPublicKeySpec
 import java.security.spec.NamedParameterSpec
+import java.security.spec.PKCS8EncodedKeySpec
+import java.security.spec.X509EncodedKeySpec
 import java.security.spec.XECPrivateKeySpec
 import java.security.spec.XECPublicKeySpec
 import javax.crypto.Cipher
+import javax.crypto.KEM
 import javax.crypto.KeyAgreement
 import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
@@ -68,6 +73,16 @@ class Jca {
     private lateinit var p256Private: PrivateKey
     private lateinit var p256Public: PublicKey
 
+    // ML-KEM and ML-DSA are JEP 496 and 497: in JDK 24 and later, and backported to 21.0.13 and
+    // 17.0.21. On an older JDK these stay unset and the post-quantum benchmarks fail alone.
+    var hasPostQuantum = false
+    lateinit var mlKemPublic: PublicKey
+    lateinit var mlKemPrivate: PrivateKey
+    lateinit var mlKemCiphertext: ByteArray
+    lateinit var mlDsaPublic: PublicKey
+    lateinit var mlDsaPrivate: PrivateKey
+    private lateinit var mlDsaSignature: ByteArray
+
     @Setup
     fun setup() {
         val xdh = KeyFactory.getInstance("XDH")
@@ -92,6 +107,23 @@ class Jca {
         p256Private = ec.generatePrivate(ECPrivateKeySpec(BigInteger(1, Inputs.p256Private), p256))
         val point = ECPoint(BigInteger(1, Inputs.p256Public.copyOfRange(1, 33)), BigInteger(1, Inputs.p256Public.copyOfRange(33, 65)))
         p256Public = ec.generatePublic(ECPublicKeySpec(point, p256))
+
+        hasPostQuantum = runCatching { KeyFactory.getInstance("ML-KEM") }.isSuccess
+        if (hasPostQuantum) setupPostQuantum()
+    }
+
+    private fun setupPostQuantum() {
+        // The same keys as the other libraries: crypto-kmp's encodings in the DER forms of
+        // the LAMPS ML-KEM and ML-DSA certificate specs, with the private keys as seeds.
+        val kmp = CryptoKmp().apply { setup() }
+        val mlKemFactory = KeyFactory.getInstance("ML-KEM")
+        mlKemPublic = mlKemFactory.generatePublic(X509EncodedKeySpec(PqDer.ML_KEM_768_X509 + kmp.mlKem.encapsulationKey))
+        mlKemPrivate = mlKemFactory.generatePrivate(PKCS8EncodedKeySpec(PqDer.ML_KEM_768_PKCS8_SEED + Inputs.mlKemSeed))
+        mlKemCiphertext = mlKem768Encaps()
+        val mlDsaFactory = KeyFactory.getInstance("ML-DSA")
+        mlDsaPublic = mlDsaFactory.generatePublic(X509EncodedKeySpec(PqDer.ML_DSA_44_X509 + kmp.mlDsa.publicKey))
+        mlDsaPrivate = mlDsaFactory.generatePrivate(PKCS8EncodedKeySpec(PqDer.ML_DSA_44_PKCS8_SEED + Inputs.mlDsaSeed))
+        mlDsaSignature = mlDsa44Sign()
     }
 
     @Benchmark
@@ -151,6 +183,73 @@ class Jca {
         return verifier.verify(ed25519Signature)
     }
 
+    @Benchmark
+    fun sha3256(): ByteArray = MessageDigest.getInstance("SHA3-256").digest(Inputs.message1k)
+
+    @Benchmark
+    fun sha3512(): ByteArray = MessageDigest.getInstance("SHA3-512").digest(Inputs.message1k)
+
+    // The JDK's SHAKE digests have a fixed output: 32 bytes for SHAKE128, 64 for SHAKE256.
+    @Benchmark
+    fun shake128(): ByteArray = MessageDigest.getInstance("SHAKE128-256").digest(Inputs.message1k)
+
+    @Benchmark
+    fun shake256(): ByteArray = MessageDigest.getInstance("SHAKE256-512").digest(Inputs.message1k)
+
+    // JCA takes no seed: its key pair generator draws d and z from a SecureRandom.
+    @Benchmark
+    fun mlKem768KeyGen(): ByteArray = mlKem768KeyGenFrom(null)
+
+    fun mlKem768KeyGenFrom(random: SecureRandom?): ByteArray {
+        val generator = KeyPairGenerator.getInstance("ML-KEM-768")
+        if (random != null) generator.initialize(NamedParameterSpec("ML-KEM-768"), random)
+        return rawKey(generator.generateKeyPair().public.encoded, PqDer.ML_KEM_768_X509)
+    }
+
+    @Benchmark
+    fun mlKem768Encaps(): ByteArray =
+        KEM
+            .getInstance("ML-KEM")
+            .newEncapsulator(mlKemPublic)
+            .encapsulate()
+            .encapsulation()
+
+    @Benchmark
+    fun mlKem768Decaps(): ByteArray =
+        KEM
+            .getInstance("ML-KEM")
+            .newDecapsulator(mlKemPrivate)
+            .decapsulate(mlKemCiphertext)
+            .encoded
+
+    @Benchmark
+    fun mlDsa44KeyGen(): ByteArray = mlDsa44KeyGenFrom(null)
+
+    fun mlDsa44KeyGenFrom(random: SecureRandom?): ByteArray {
+        val generator = KeyPairGenerator.getInstance("ML-DSA-44")
+        if (random != null) generator.initialize(NamedParameterSpec("ML-DSA-44"), random)
+        return rawKey(generator.generateKeyPair().public.encoded, PqDer.ML_DSA_44_X509)
+    }
+
+    // Hedged, the JDK's only mode.
+    @Benchmark
+    fun mlDsa44Sign(): ByteArray {
+        val signer = Signature.getInstance("ML-DSA")
+        signer.initSign(mlDsaPrivate)
+        signer.update(Inputs.message1k)
+        return signer.sign()
+    }
+
+    @Benchmark
+    fun mlDsa44Verify(): Boolean = mlDsa44VerifyOf(mlDsaSignature)
+
+    fun mlDsa44VerifyOf(signature: ByteArray): Boolean {
+        val verifier = Signature.getInstance("ML-DSA")
+        verifier.initVerify(mlDsaPublic)
+        verifier.update(Inputs.message1k)
+        return verifier.verify(signature)
+    }
+
     private fun aesGcm(message: ByteArray): ByteArray {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, aesKey, GCMParameterSpec(128, nonces.next()))
@@ -173,5 +272,14 @@ class Jca {
         val xOdd = (bytes[31].toInt() and 0x80) != 0
         bytes[31] = (bytes[31].toInt() and 0x7F).toByte()
         return EdECPoint(xOdd, BigInteger(1, bytes.reversedArray()))
+    }
+
+    /** The raw key inside a SubjectPublicKeyInfo with this fixed prefix. */
+    private fun rawKey(
+        spki: ByteArray,
+        prefix: ByteArray,
+    ): ByteArray {
+        check(spki.copyOfRange(0, prefix.size).contentEquals(prefix)) { "unexpected SubjectPublicKeyInfo" }
+        return spki.copyOfRange(prefix.size, spki.size)
     }
 }

@@ -1,0 +1,48 @@
+[package]
+name = "crypto-kmp-benchmark-native"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "MIT"
+
+# Native Rust and C implementations of the post-quantum primitives crypto-kmp added, for comparison
+# with crypto-kmp's linuxX64 build. Not part of the Gradle build; see README.md.
+
+[dependencies]
+# libcrux and hpke-rs at the versions MDK (the Marmot reference implementation) pins.
+libcrux-ml-kem = "=0.0.11"
+libcrux-ml-dsa = "=0.0.12"
+libcrux-sha3 = "=0.0.12"
+libcrux-kem = "=0.0.10"
+hpke-rs = { version = "=0.8.0", features = ["std"] }
+hpke-rs-crypto = "=0.8.0"
+hpke-rs-libcrux = "=0.8.0"
+hpke-rs-rust-crypto = { version = "=0.8.0", features = ["experimental"] }
+# RustCrypto, pure Rust.
+ml-kem = { version = "0.3.8", features = ["getrandom"] }
+ml-dsa = "0.1.3"
+sha3 = "0.12.0"
+shake = "0.1.0"
+x-wing = { version = "0.1.1", features = ["getrandom"] }
+# AWS-LC (BoringSSL-derived C, with assembly), through its Rust bindings.
+aws-lc-rs = "1.20.0"
+# libcrux takes rand 0.9's traits, RustCrypto's KEM and signature crates rand_core 0.10's.
+rand = "0.9"
+rand10 = { package = "rand", version = "0.10" }
+hex = "0.4"
+sha2 = "0.10"
+
+# libcrux's build scripts compile its AVX2 code into every x86_64 build, whatever the features
+# (MDK's default-features = false included), and pick it at run time when the CPU has AVX2. To
+# measure the portable code instead, build with LIBCRUX_DISABLE_SIMD256=1.
+
+[dev-dependencies]
+criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
+
+[[bench]]
+name = "pq"
+harness = false
+
+[profile.bench]
+lto = "thin"
+codegen-units = 1

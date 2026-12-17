@@ -18,7 +18,7 @@
  * AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
  * WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  */
-@file:Suppress("ktlint:standard:property-naming")
+@file:Suppress("ktlint:standard:property-naming", "ktlint:standard:function-naming", "FunctionName")
 
 package com.vitorpamplona.crypto.benchmark
 
@@ -89,6 +89,52 @@ external object NobleEd25519 {
 @JsNonModule
 external object NobleNist {
     val p256: dynamic
+}
+
+@JsModule("@noble/hashes/sha3.js")
+@JsNonModule
+external object NobleSha3 {
+    fun sha3_256(data: dynamic): dynamic
+
+    fun sha3_512(data: dynamic): dynamic
+
+    val shake128: dynamic
+    val shake256: dynamic
+}
+
+@JsModule("@noble/post-quantum/ml-kem.js")
+@JsNonModule
+external object NobleMlKem {
+    val ml_kem768: dynamic
+}
+
+@JsModule("@noble/post-quantum/ml-dsa.js")
+@JsNonModule
+external object NobleMlDsa {
+    val ml_dsa44: dynamic
+}
+
+// X-Wing is noble's ml_kem768_x25519.
+@JsModule("@noble/post-quantum/hybrid.js")
+@JsNonModule
+external object NobleHybrid {
+    val ml_kem768_x25519: dynamic
+}
+
+// hpke-js: RFC 9180 over Web Crypto, with X-Wing from its own package.
+@JsModule("@hpke/core")
+@JsNonModule
+external object HpkeCore {
+    val CipherSuite: dynamic
+    val DhkemX25519HkdfSha256: dynamic
+    val HkdfSha256: dynamic
+    val Aes128Gcm: dynamic
+}
+
+@JsModule("@hpke/hybridkem-x-wing")
+@JsNonModule
+external object HpkeXWing {
+    val XWing: dynamic
 }
 
 @JsModule("tweetnacl")
