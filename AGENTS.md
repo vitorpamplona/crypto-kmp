@@ -27,13 +27,17 @@ anything else) can hash, MAC and encrypt without pulling in a Nostr library.
   `XWing.PublicKey` / `PrivateKey`, which `Hpke` takes too): each keeps the decoded key and its
   expanded matrix, the byte calls parse one and run the same Kotlin code where no platform
   backend took the bytes first, and the secret ones have
-  `wipe()` (`AutoCloseable`). The ML-KEM and ML-DSA ones keep a backend's parsed key in a
-  `PlatformKeySlot`, made on first use and dropped by `wipe()`, so a prepared call on JCA does
-  not import the key again.
+  `wipe()` (`AutoCloseable`); the public ones are equal when their encodings are, the secret
+  ones only to themselves. The ML-KEM and ML-DSA ones (and X-Wing's X25519 half) keep a
+  backend's parsed key in a `PlatformKeySlot`, made on first use and dropped and destroyed by
+  `wipe()`, so a prepared call on JCA does not import the key again; a byte-array call destroys
+  the provider key it made once done (`useOnce`).
 - Source sets: `jvmAndroid` (JCA, shared by JVM and Android, including `JcaMlKem768`,
   `JcaMlDsa44` and `JcaX25519`: the actuals of the internal `platformMlKem768`, `platformMlDsa44`
   and `platformX25519` seams that `MlKem768`, `MlDsa44`, `X25519` and, through `XWingPlatform`,
-  `XWing` call first, each over a parsed `PlatformKey`); `nonJvmMain` (`AESGCM` over the
+  `XWing` call first, each over a parsed `PlatformKey`, and `JcaCheckVectors`, the Kotlin code's
+  answers their first-use checks compare against, so no Kotlin ML-KEM or ML-DSA runs in a
+  check; `JcaCheckVectorsTest` recomputes them); `nonJvmMain` (`AESGCM` over the
   platform's `gcmKey`, SHA-512 for Ed25519 and `SecureRandom` every other target uses) above
   `appleMain` (CommonCrypto where it has the algorithm, including AES-CTR under `CtrGcmKey` for
   GCM) and `portableMain` (the Kotlin digests, HMAC, AES-CBC and bitsliced `AesGcmKey` for the
@@ -86,9 +90,14 @@ anything else) can hash, MAC and encrypt without pulling in a Nostr library.
   ML-KEM (SunJCE) and ML-DSA (SUN) from Java 21, 1.2-2x as fast as the Kotlin code, but not on
   17.0.21, where its backport is slower; Android's Conscrypt for X25519 and ML-DSA
   verification; never SunEC's X25519, which is slower than the Kotlin ladder. Keys go in as their
-  RFC 9935, RFC 9881 and RFC 8410 encodings and ML-KEM's m and ML-DSA's rnd through `GivenBytes`;
+  RFC 9935, RFC 9881 and RFC 8410 encodings (X25519 as Conscrypt's "raw" keys where it takes
+  them) and ML-KEM's m and ML-DSA's rnd through `GivenBytes`; the DER built for them is wiped,
+  but only our copy: the `EncodedKeySpec` keeps one of its own that no API clears;
   what JCA can't do (an ML-DSA context, a key pair with its expanded private key) stays on Kotlin,
-  and so does any call JCA throws on. `KotlinOnly.run` turns them off for a block: the checks and
+  and so does any call JCA throws on. An ML-KEM provider whose first-use check shows it refuses
+  a bad ek and dk (`checksKeys`) gets the byte-array keys without the duplicate Kotlin key
+  checks; Conscrypt's verification takes parsed ML-DSA keys only as AndroidOpenSSL (on HotSpot
+  it is slower than the Kotlin code). `KotlinOnly.run` turns them off for a block: the checks and
   `PlatformBackendsTest`, which runs every shared post-quantum vector set both ways, use it.
   Every primitive gets known-answer vectors in
   `commonTest`, so each platform is held to the same bytes, plus a JVM test against JCA where JCA
