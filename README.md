@@ -96,8 +96,9 @@ On the web everything but the random numbers is Kotlin: Web Crypto's digests and
 async-only (they return a `Promise`), so they can't sit behind this synchronous API. Kotlin/JS has
 no 64-bit integers and emulates `Long`, which makes the 64-bit arithmetic of SHA-512, GHASH,
 Poly1305 and Curve25519 slower there than anywhere else: an X25519 or Ed25519 operation takes tens
-of milliseconds in Node.js. Kotlin/Wasm runs 64-bit arithmetic natively, so prefer `wasmJs` where
-those are on a hot path. The emulated `Long` multiply also branches on its operands, so every
+of milliseconds in Node.js. SHA-3, SHAKE and the ML-KEM and ML-DSA arithmetic avoid `Long` there:
+Kotlin/JS gets a 32-bit Keccak-f[1600] and Montgomery products built from `Math.imul`. Kotlin/Wasm
+runs 64-bit arithmetic natively, so prefer `wasmJs` where the others are on a hot path. The emulated `Long` multiply also branches on its operands, so every
 product of secrets here goes through a branch-free multiply on Kotlin/JS instead.
 
 ## Usage
