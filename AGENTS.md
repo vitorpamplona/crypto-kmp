@@ -20,7 +20,10 @@ anything else) can hash, MAC and encrypt without pulling in a Nostr library.
   original-padding Bouncy Castle port), `mlkem` (`MlKem768`), `mldsa` (`MlDsa44`), `xwing`
   (`XWing`), `hpke` (`Hpke`, RFC 9180 base mode), `random`
   (`RandomInstance`, `SecureRandom`), plus `SymmetricCipher` and `equalsConstantTime` at the root.
-- Source sets: `jvmAndroid` (JCA, shared by JVM and Android); `nonJvmMain` (`AESGCM` over the
+- Source sets: `jvmAndroid` (JCA, shared by JVM and Android, including `JcaMlKem768`,
+  `JcaMlDsa44` and `JcaX25519`: the actuals of the internal `platformMlKem768`, `platformMlDsa44`
+  and `platformX25519` seams that `MlKem768`, `MlDsa44`, `X25519` and, through `XWingPlatform`,
+  `XWing` call first, each over a parsed `PlatformKey`); `nonJvmMain` (`AESGCM` over the
   platform's `gcmKey`, SHA-512 for Ed25519 and `SecureRandom` every other target uses) above
   `appleMain` (CommonCrypto where it has the algorithm, including AES-CTR under `CtrGcmKey` for
   GCM) and `portableMain` (the Kotlin digests, HMAC, AES-CBC and bitsliced `AesGcmKey` for the
@@ -64,7 +67,15 @@ anything else) can hash, MAC and encrypt without pulling in a Nostr library.
   keep a pure-Kotlin one for the targets without it. "Fast" is measured, not assumed: Java 17's
   SunJCE ChaCha20-Poly1305 is slower than the Kotlin one, so `JcaChaCha20Poly1305` takes a named
   provider only when it wins (BoringSSL, or SunJCE with HotSpot's intrinsics) and checks its
-  output against Kotlin's first. Every primitive gets known-answer vectors in
+  output against Kotlin's first. The post-quantum backends follow it per operation: OpenJDK's
+  ML-KEM (SunJCE) and ML-DSA (SUN) from Java 21, about twice as fast as the Kotlin code, but not
+  on 17.0.21, where its backport is no faster; Android's Conscrypt for X25519 and ML-DSA
+  verification; never SunEC's X25519, which is slower than the Kotlin ladder. Keys go in as their
+  RFC 9935, RFC 9881 and RFC 8410 encodings and ML-KEM's m and ML-DSA's rnd through `GivenBytes`;
+  what JCA can't do (an ML-DSA context, a key pair with its expanded private key) stays on Kotlin,
+  and so does any call JCA throws on. `KotlinOnly.run` turns them off for a block: the checks and
+  `PlatformBackendsTest`, which runs every shared post-quantum vector set both ways, use it.
+  Every primitive gets known-answer vectors in
   `commonTest`, so each platform is held to the same bytes, plus a JVM test against JCA where JCA
   has the algorithm.
 - `commonMain` and `commonTest` stay free of JVM-only APIs: the Linux, Apple and web targets

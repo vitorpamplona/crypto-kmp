@@ -156,6 +156,7 @@ public object MlDsa44 {
         require(privateKey.size == PRIVATE_KEY_SIZE) { "ML-DSA-44 private key must be 2560 bytes" }
         val rnd = if (deterministic) ByteArray(32) else RandomInstance.bytes(32)
         try {
+            if (context.isEmpty()) platformMlDsa44?.sign(privateKey, message, rnd)?.let { return it }
             return signMu(privateKey, mu(privateKey, 64, message, context), rnd)
         } finally {
             rnd.fill(0)
@@ -170,6 +171,7 @@ public object MlDsa44 {
         context: ByteArray = ByteArray(0),
     ): Boolean {
         if (context.size > MAX_CONTEXT_SIZE || publicKey.size != PUBLIC_KEY_SIZE) return false
+        if (context.isEmpty() && signature.size == SIGNATURE_SIZE) platformMlDsa44?.verify(publicKey, message, signature)?.let { return it }
         val tr = Shake.shake256().update(publicKey).squeeze(64)
         return verifyMu(publicKey, mu(tr, 0, message, context), signature)
     }

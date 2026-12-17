@@ -92,6 +92,7 @@ public object XWing {
 
     /** The 1,216-byte public key of [privateKey]. */
     public fun publicKey(privateKey: ByteArray): ByteArray {
+        XWingPlatform.publicKey(privateKey)?.let { return it }
         val e = expand(privateKey)
         try {
             return e.mlkem.keyPair.encapsulationKey + e.x25519Public
@@ -168,6 +169,7 @@ public object XWing {
         ciphertext: ByteArray,
     ): ByteArray {
         require(ciphertext.size == CIPHERTEXT_SIZE) { "X-Wing ciphertext must be 1120 bytes" }
+        XWingPlatform.decapsulate(privateKey, ciphertext)?.let { return it }
         val e = expand(privateKey)
         var ssM = ByteArray(0)
         var ssX = ByteArray(0)
@@ -187,7 +189,7 @@ public object XWing {
     }
 
     /** SHA3-256(ss_M || ss_X || ct_X || pk_X || XWingLabel), absorbed in pieces, the sponge wiped. */
-    private fun combiner(
+    internal fun combiner(
         ssM: ByteArray,
         ssX: ByteArray,
         ctX: ByteArray,
