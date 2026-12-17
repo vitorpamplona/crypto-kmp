@@ -24,6 +24,7 @@ import java.security.Key
 import java.security.PrivateKey
 import java.security.SecureRandom
 import java.security.SecureRandomSpi
+import javax.security.auth.Destroyable
 
 /*
  * What the JCA backends of ML-KEM, ML-DSA and X25519 share. Each backend is found once, on first
@@ -96,14 +97,17 @@ internal inline fun <T> jcaOrNull(block: () -> T): T? =
         null
     }
 
-/** [block]'s result, or null when the platform lacks a class or method it needs, or throws. */
+/**
+ * [block]'s result, or null when the platform lacks a class or method it needs, or throws anything
+ * at all: how a backend is found and checked. An Error is caught too (a StackOverflowError or an
+ * OutOfMemoryError while a provider loads), so that a failed check leaves the Kotlin code in use
+ * rather than the backend's class failing to initialize, which would make every later call throw
+ * NoClassDefFoundError.
+ */
 internal inline fun <T> detectOrNull(block: () -> T): T? =
     try {
         block()
-    } catch (e: Exception) {
-        null
-    } catch (e: LinkageError) {
-        // NoClassDefFoundError and the like: an Android or Java version without the API.
+    } catch (e: Throwable) {
         null
     }
 
@@ -128,8 +132,11 @@ internal object KotlinOnly {
     }
 }
 
-/** Wipes a JCA private key where the provider can (JDK 24+'s can); older ones throw, ignored. */
-internal fun destroyQuietly(key: PrivateKey) {
+/**
+ * Wipes a JCA private or secret key where the provider can (JDK 24+'s private keys, Conscrypt's
+ * X25519 ones); others throw, ignored.
+ */
+internal fun destroyQuietly(key: Destroyable) {
     try {
         key.destroy()
     } catch (e: Exception) {

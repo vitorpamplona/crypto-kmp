@@ -20,6 +20,7 @@
  */
 package com.vitorpamplona.crypto.xwing
 
+import com.vitorpamplona.crypto.PlatformKeySlot
 import com.vitorpamplona.crypto.curve25519.X25519
 import com.vitorpamplona.crypto.mlkem.MlKem768
 import com.vitorpamplona.crypto.random.RandomInstance
@@ -186,7 +187,7 @@ public object XWing {
             val ctM = ciphertext.copyOfRange(0, MlKem768.CIPHERTEXT_SIZE)
             val ctX = ciphertext.copyOfRange(MlKem768.CIPHERTEXT_SIZE, CIPHERTEXT_SIZE)
             ssM = MlKem768.decapsulate(privateKey.mlKem, ctM)
-            ssX = X25519.dhUnchecked(skX, ctX)
+            ssX = X25519.dhUnchecked(privateKey.x25519Platform, skX, ctX)
             return combiner(ssM, ssX, ctX, privateKey.publicKey.x25519)
         } finally {
             ssM.fill(0)
@@ -245,6 +246,9 @@ public object XWing {
     ) : AutoCloseable {
         private var wiped = false
 
+        /** The platform X25519's own key object for the X25519 half, made on first use. */
+        internal val x25519Platform = PlatformKeySlot()
+
         internal fun liveX25519(): ByteArray {
             check(!wiped) { "X-Wing private key was wiped" }
             return x25519Private
@@ -262,6 +266,7 @@ public object XWing {
             seed.fill(0)
             mlKem.wipe()
             x25519Private.fill(0)
+            x25519Platform.clear()
         }
 
         /** [wipe]. */

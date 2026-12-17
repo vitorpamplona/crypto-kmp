@@ -22,6 +22,7 @@ package com.vitorpamplona.crypto
 
 import com.vitorpamplona.crypto.curve25519.JcaX25519
 import com.vitorpamplona.crypto.curve25519.X25519
+import com.vitorpamplona.crypto.curve25519.scalarMult
 import com.vitorpamplona.crypto.mldsa.JcaMlDsa44
 import com.vitorpamplona.crypto.mldsa.MlDsa44
 import com.vitorpamplona.crypto.mldsa.sign
