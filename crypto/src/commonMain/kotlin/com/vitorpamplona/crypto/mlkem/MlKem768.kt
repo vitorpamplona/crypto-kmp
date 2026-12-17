@@ -146,6 +146,7 @@ public object MlKem768 {
     ): MlKemEncapsulation {
         require(randomness.size == ENCAPSULATION_RANDOMNESS_SIZE) { "ML-KEM randomness must be 32 bytes" }
         require(isValidEncapsulationKey(encapsulationKey)) { "invalid ML-KEM-768 encapsulation key" }
+        platformMlKem768?.encapsulate(encapsulationKey, randomness)?.let { return it }
         // (K, r) = G(m || H(ek)), hashed in pieces: no copy of m to wipe.
         val g = sha3(SHA3_512_RATE, 64, randomness, sha3256(encapsulationKey))
         val r = g.copyOfRange(32, 64)
@@ -169,6 +170,7 @@ public object MlKem768 {
     ): ByteArray {
         require(ciphertext.size == CIPHERTEXT_SIZE) { "ML-KEM-768 ciphertext must be 1088 bytes" }
         require(isValidDecapsulationKey(decapsulationKey)) { "invalid ML-KEM-768 decapsulation key" }
+        platformMlKem768?.decapsulate(decapsulationKey, ciphertext)?.let { return it }
         val rho = decapsulationKey.copyOfRange(POLYVEC_BYTES + POLYVEC_BYTES, POLYVEC_BYTES + ENCAPSULATION_KEY_SIZE)
         return decapsulateChecked(decapsulationKey, ciphertext, matrix(rho, transposed = true))
     }
