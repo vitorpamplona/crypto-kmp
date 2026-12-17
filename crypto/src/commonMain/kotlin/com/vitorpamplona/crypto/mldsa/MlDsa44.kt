@@ -47,6 +47,8 @@ import com.vitorpamplona.crypto.sha3.Shake
  * key and run the same code. Where the platform's ML-DSA runs instead (OpenJDK from Java 21, an
  * Android provider; an empty context only), the byte-array calls hand it the bytes, and a parsed
  * key keeps the provider's own key object, made on its first call, so it is not imported again.
+ * A parsed public key verifies on the Kotlin code under OpenJDK, whose ML-DSA expands A on every
+ * call and so takes about twice as long.
  */
 public object MlDsa44 {
     public const val SEED_SIZE: Int = 32
@@ -231,7 +233,7 @@ public object MlDsa44 {
     ): Boolean {
         if (context.size > MAX_CONTEXT_SIZE) return false
         if (context.isEmpty() && signature.size == SIGNATURE_SIZE) {
-            platformMlDsa44?.let { backend ->
+            platformMlDsa44?.takeIf { it.verifiesParsedKeys }?.let { backend ->
                 val handle = publicKey.platform.get(backend) { backend.publicKey(publicKey.encoded) }
                 if (handle != null) backend.verify(handle, message, signature)?.let { return it }
             }
@@ -510,8 +512,9 @@ public object MlDsa44 {
      * A parsed ML-DSA-44 public key: tr = H(pk, 64), t1 decoded, scaled by 2^d and moved to
      * the NTT domain, and the matrix A-hat expanded from rho, so each [verify] skips them. It
      * holds 20 polynomials of 256 `Int`s (20 KiB: A-hat is 16 of them) beside its 1,312-byte
-     * encoding, and, where the platform's ML-DSA is in use, that provider's key object, made on
-     * the first [verify]. Public data: share it between threads freely.
+     * encoding, and, where the platform's ML-DSA is in use for parsed keys (an Android
+     * provider; OpenJDK's is slower here than the Kotlin code), that provider's key object, made
+     * on the first [verify]. Public data: share it between threads freely.
      */
     public class PublicKey internal constructor(
         internal val encoded: ByteArray,

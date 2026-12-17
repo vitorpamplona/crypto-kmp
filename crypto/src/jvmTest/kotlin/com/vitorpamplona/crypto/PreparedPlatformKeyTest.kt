@@ -33,6 +33,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -94,7 +95,9 @@ class PreparedPlatformKeyTest {
     }
 
     /** ML-DSA on the Kotlin code behind the backend interface, counting imports and calls. */
-    internal class CountingMlDsa : MlDsa44Backend {
+    internal class CountingMlDsa(
+        override val verifiesParsedKeys: Boolean = true,
+    ) : MlDsa44Backend {
         var imports = 0
         var calls = 0
         val keys = mutableListOf<CountedKey>()
@@ -252,10 +255,28 @@ class PreparedPlatformKeyTest {
     }
 
     @Test
+    fun aBackendThatSkipsParsedKeysLeavesVerifyToKotlin() {
+        val counting = CountingMlDsa(verifiesParsedKeys = false)
+        val keys = KotlinOnly.run { MlDsa44.keyPairFromSeed(ByteArray(32) { (it + 1).toByte() }) }
+        withMlDsa(counting) {
+            val pk = MlDsa44.PublicKey.fromBytes(keys.publicKey)
+            val signature = MlDsa44.sign(keys.privateKey, ByteArray(5), deterministic = true)
+            assertEquals(1, counting.calls)
+            repeat(3) { assertTrue(MlDsa44.verify(pk, ByteArray(5), signature)) }
+            assertEquals(1, counting.imports)
+            // The byte-array verify still goes to the backend.
+            assertTrue(MlDsa44.verify(keys.publicKey, ByteArray(5), signature))
+            assertEquals(2, counting.calls)
+        }
+    }
+
+    @Test
     fun openJdkThroughThePreparedKeys() {
         val sunJce = Security.getProvider("SunJCE")?.takeIf { it.getService("KEM", "ML-KEM") != null } ?: return
         val mlKem = assertNotNull(JcaMlKem768.forProvider(sunJce))
         val mlDsa = assertNotNull(JcaMlDsa44.forProvider(Security.getProvider("SUN")))
+        // OpenJDK's verification expands A each call; a parsed key verifies on the Kotlin code.
+        assertFalse(mlDsa.verifiesParsedKeys)
         val dsaKeys = KotlinOnly.run { MlDsa44.keyPairFromSeed(ByteArray(32) { (it * 5).toByte() }) }
         withMlKem(mlKem) {
             withMlDsa(mlDsa) {

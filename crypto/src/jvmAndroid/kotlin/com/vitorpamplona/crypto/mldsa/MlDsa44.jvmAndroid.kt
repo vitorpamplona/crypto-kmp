@@ -62,6 +62,13 @@ internal class JcaMlDsa44 private constructor(
 
     override fun publicKey(publicKey: ByteArray): PlatformKey? = if (!canVerify) null else jcaOrNull { importPublic(publicKey) }
 
+    /**
+     * OpenJDK's SUN expands A on every verification: with a parsed key the Kotlin code, which
+     * keeps A, took half its time on JBR 25 and OpenJDK 21 (BENCHMARKS.md, "Prepared keys").
+     * BoringSSL's (Android) was not measured and keeps the key.
+     */
+    override val verifiesParsedKeys: Boolean = provider.name != "SUN"
+
     override fun sign(
         key: PlatformKey,
         message: ByteArray,

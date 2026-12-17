@@ -42,6 +42,13 @@ internal interface MlDsa44Backend {
         rnd: ByteArray,
     ): ByteArray?
 
+    /**
+     * Whether [verify] should also take a parsed [MlDsa44.PublicKey]. The Kotlin code verifies
+     * with such a key without expanding A, so a backend that expands A on every call (OpenJDK's)
+     * is slower there and says false; the byte-array [MlDsa44.verify] uses it either way.
+     */
+    val verifiesParsedKeys: Boolean get() = true
+
     /** ML-DSA.Verify(pk, M, sigma, ctx = empty) for a 2,420-byte [signature]. */
     fun verify(
         key: PlatformKey,
