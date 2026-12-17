@@ -20,12 +20,12 @@
  */
 package com.vitorpamplona.crypto.mldsa
 
+import com.vitorpamplona.crypto.PlatformKeySlot
 import com.vitorpamplona.crypto.mldsa.MlDsaPoly.D
 import com.vitorpamplona.crypto.mldsa.MlDsaPoly.N
 import com.vitorpamplona.crypto.mldsa.MlDsaPoly.Q
 import com.vitorpamplona.crypto.random.RandomInstance
 import com.vitorpamplona.crypto.sha3.Shake
-import kotlin.concurrent.Volatile
 
 /**
  * FIPS 204 ML-DSA-44 (k = 4, l = 4, eta = 2, tau = 39, gamma1 = 2^17, gamma2 = (q-1)/88,
@@ -44,7 +44,9 @@ import kotlin.concurrent.Volatile
  * To sign or verify many times with one key, parse it once: [PrivateKey.fromBytes] and
  * [PublicKey.fromBytes] decode the key and expand its matrix A once, and the [sign] and
  * [verify] overloads that take them skip that work on every call. The byte-array calls parse a
- * key and run the same code.
+ * key and run the same code. Where the platform's ML-DSA runs instead (OpenJDK from Java 21, an
+ * Android provider; an empty context only), the byte-array calls hand it the bytes, and a parsed
+ * key keeps the provider's own key object, made on its first call, so it is not imported again.
  */
 public object MlDsa44 {
     public const val SEED_SIZE: Int = 32
@@ -159,6 +161,16 @@ public object MlDsa44 {
         deterministic: Boolean = false,
     ): ByteArray {
         require(context.size <= MAX_CONTEXT_SIZE) { "ML-DSA context must be at most 255 bytes" }
+        if (context.isEmpty() && privateKey.size == PRIVATE_KEY_SIZE) {
+            platformMlDsa44?.let { backend ->
+                val rnd = if (deterministic) ByteArray(32) else RandomInstance.bytes(32)
+                try {
+                    backend.sign(privateKey, message, rnd)?.let { return it }
+                } finally {
+                    rnd.fill(0)
+                }
+            }
+        }
         val key = PrivateKey.fromBytes(privateKey)
         try {
             return sign(key, message, context, deterministic)
@@ -183,6 +195,12 @@ public object MlDsa44 {
         val tr = privateKey.liveTr()
         val rnd = if (deterministic) ByteArray(32) else RandomInstance.bytes(32)
         try {
+            if (context.isEmpty()) {
+                platformMlDsa44?.let { backend ->
+                    val handle = privateKey.platform.get(backend) { backend.privateKey(privateKey.encoded) }
+                    if (handle != null) backend.sign(handle, message, rnd)?.let { return it }
+                }
+            }
             return signMu(privateKey, mu(tr, 0, message, context), rnd)
         } finally {
             rnd.fill(0)
@@ -197,7 +215,8 @@ public object MlDsa44 {
         context: ByteArray = ByteArray(0),
     ): Boolean {
         if (context.size > MAX_CONTEXT_SIZE || publicKey.size != PUBLIC_KEY_SIZE) return false
-        return verify(PublicKey.fromBytes(publicKey), message, signature, context)
+        if (context.isEmpty() && signature.size == SIGNATURE_SIZE) platformMlDsa44?.verify(publicKey, message, signature)?.let { return it }
+        return verifyKotlin(PublicKey.fromBytes(publicKey), message, signature, context)
     }
 
     /**
@@ -211,8 +230,22 @@ public object MlDsa44 {
         context: ByteArray = ByteArray(0),
     ): Boolean {
         if (context.size > MAX_CONTEXT_SIZE) return false
-        return verifyMu(publicKey, mu(publicKey.tr, 0, message, context), signature)
+        if (context.isEmpty() && signature.size == SIGNATURE_SIZE) {
+            platformMlDsa44?.let { backend ->
+                val handle = publicKey.platform.get(backend) { backend.publicKey(publicKey.encoded) }
+                if (handle != null) backend.verify(handle, message, signature)?.let { return it }
+            }
+        }
+        return verifyKotlin(publicKey, message, signature, context)
     }
+
+    /** [verify] on the Kotlin code, for a [context] of at most 255 bytes. */
+    private fun verifyKotlin(
+        publicKey: PublicKey,
+        message: ByteArray,
+        signature: ByteArray,
+        context: ByteArray,
+    ): Boolean = verifyMu(publicKey, mu(publicKey.tr, 0, message, context), signature)
 
     /**
      * mu = H(tr || M', 64) with M' = 0 || |ctx| || ctx || M (FIPS 204 Algorithms 2, 3 and 7),
@@ -477,17 +510,17 @@ public object MlDsa44 {
      * A parsed ML-DSA-44 public key: tr = H(pk, 64), t1 decoded, scaled by 2^d and moved to
      * the NTT domain, and the matrix A-hat expanded from rho, so each [verify] skips them. It
      * holds 20 polynomials of 256 `Int`s (20 KiB: A-hat is 16 of them) beside its 1,312-byte
-     * encoding. Public data, immutable: share it between threads freely.
+     * encoding, and, where the platform's ML-DSA is in use, that provider's key object, made on
+     * the first [verify]. Public data: share it between threads freely.
      */
     public class PublicKey internal constructor(
-        private val encoded: ByteArray,
+        internal val encoded: ByteArray,
         internal val tr: ByteArray,
         internal val t1Hat: Array<IntArray>,
         internal val aHat: Array<Array<IntArray>>,
     ) {
-        /** Room for a platform backend's own key object; null where the Kotlin code does the work. */
-        @Volatile
-        internal var platformKey: Any? = null
+        /** The platform backend's own key object, made from the encoding on first use. */
+        internal val platform = PlatformKeySlot()
 
         /** The 1,312-byte encoding rho || t1, a copy. */
         public fun toByteArray(): ByteArray = encoded.copyOf()
@@ -518,12 +551,16 @@ public object MlDsa44 {
      * holds 28 polynomials of 256 `Int`s (28 KiB: A-hat is 16 of them, s1-hat, s2-hat and
      * t0-hat 12) beside a copy of its 2,560-byte encoding.
      *
+     * Where the platform's ML-DSA is in use it also keeps that provider's key object, made on
+     * the first [sign].
+     *
      * It holds secrets: [wipe] (or [close], for `use { }`) zeroes s1-hat, s2-hat, t0-hat, K and
-     * the encoding, after which [sign] and [toByteArray] throw [IllegalStateException].
+     * the encoding and drops (and, where the provider can, destroys) the provider's key object,
+     * after which [sign] and [toByteArray] throw [IllegalStateException].
      * Signatures may be made on several threads at once; [wipe] must not race them.
      */
     public class PrivateKey internal constructor(
-        private val encoded: ByteArray,
+        internal val encoded: ByteArray,
         internal val key: ByteArray,
         private val tr: ByteArray,
         private val s1Hat: Array<IntArray>,
@@ -533,9 +570,8 @@ public object MlDsa44 {
     ) : AutoCloseable {
         private var wiped = false
 
-        /** Room for a platform backend's own key object; null where the Kotlin code does the work. */
-        @Volatile
-        internal var platformKey: Any? = null
+        /** The platform backend's own key object, made from the encoding on first use. */
+        internal val platform = PlatformKeySlot()
 
         internal fun liveS1(): Array<IntArray> {
             check(!wiped) { "ML-DSA-44 private key was wiped" }
@@ -561,7 +597,7 @@ public object MlDsa44 {
             for (p in s1Hat) p.fill(0)
             for (p in s2Hat) p.fill(0)
             for (p in t0Hat) p.fill(0)
-            platformKey = null
+            platform.clear()
         }
 
         /** [wipe]. */

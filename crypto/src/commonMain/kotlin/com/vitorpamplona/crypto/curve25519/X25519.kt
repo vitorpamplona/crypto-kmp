@@ -34,14 +34,15 @@ import com.vitorpamplona.crypto.random.RandomInstance
 /**
  * X25519 Diffie-Hellman key exchange (RFC 7748).
  *
- * Every platform runs the same pure-Kotlin Montgomery ladder, with TweetNaCl's
- * structure over [Curve25519Field]'s ref10-style radix-2^25.5 field, and
- * derives public keys with Ed25519's fixed-base multiplication. It
- * intentionally does NOT delegate to a platform provider such as
- * `java.security` XDH, because Android's KeyStore/JCA integration for raw X25519
- * keys is unreliable across API levels. `dh()` rejects an all-zero shared secret
- * per RFC 7748 §6.1. The ladder relies on branch-free, mask-based selection
- * but, being pure Kotlin, carries no hardware constant-time guarantee.
+ * The shared secret is a pure-Kotlin Montgomery ladder, with TweetNaCl's
+ * structure over [Curve25519Field]'s ref10-style radix-2^25.5 field, except on
+ * an Android whose platform provider has X25519 (BoringSSL, through JCA's XDH
+ * with RFC 8410-encoded keys), which runs once it has matched the ladder on
+ * fixed vectors. A JVM keeps the ladder: OpenJDK's XDH is pure Java and slower.
+ * Public keys come from Ed25519's fixed-base multiplication everywhere.
+ * `dh()` rejects an all-zero shared secret per RFC 7748 §6.1. The ladder relies
+ * on branch-free, mask-based selection but, being pure Kotlin, carries no
+ * hardware constant-time guarantee.
  */
 public object X25519 {
     private const val KEY_LENGTH = 32
@@ -76,7 +77,7 @@ public object X25519 {
         require(privateKey.size == KEY_LENGTH) { "Private key must be 32 bytes" }
         require(publicKey.size == KEY_LENGTH) { "Public key must be 32 bytes" }
 
-        val result = scalarmult(privateKey, publicKey)
+        val result = platformX25519?.scalarMult(privateKey, publicKey) ?: scalarmult(privateKey, publicKey)
 
         // OR every byte together: an early exit would leak how many leading
         // bytes of the shared secret are zero.
@@ -98,7 +99,7 @@ public object X25519 {
     ): ByteArray {
         require(privateKey.size == KEY_LENGTH) { "Private key must be 32 bytes" }
         require(publicKey.size == KEY_LENGTH) { "Public key must be 32 bytes" }
-        return scalarmult(privateKey, publicKey)
+        return platformX25519?.scalarMult(privateKey, publicKey) ?: scalarmult(privateKey, publicKey)
     }
 
     /**

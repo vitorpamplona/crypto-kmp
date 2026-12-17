@@ -77,3 +77,68 @@ internal fun Byte.toUnsignedLong(): Long = (toInt() and 0xFF).toLong()
  * same result from [toUnsignedLong] and the sign bit, with no branch.
  */
 internal expect fun widen(x: Int): Long
+
+/**
+ * The high 32 bits of the signed 64-bit product `a * b`, `((a.toLong() * b) shr 32).toInt()`,
+ * in time independent of the values: ML-KEM's compression of secret coefficients.
+ *
+ * Everywhere but Kotlin/JS this is that expression, one machine multiply. On Kotlin/JS, where
+ * it would be [mul64] and its emulated `Long`s, the actual is [mulHi32], which needs no `Long`.
+ */
+internal expect fun mulHi(
+    a: Int,
+    b: Int,
+): Int
+
+/**
+ * Signed Montgomery multiplication modulo 2^32, the reference's `montgomery_reduce(a * b)`:
+ * (a * b - t * m) / 2^32 with t = a * b * [mInv] mod 2^32, where [mInv] is m^-1 mod 2^32.
+ * For |a * b| < m * 2^31 that is a * b * 2^-32 mod m, in (-m, m). ML-DSA's ring arithmetic.
+ *
+ * Everywhere but Kotlin/JS this is the reference's form on one 64-bit product, two machine
+ * multiplies. On Kotlin/JS the actual is [montgomeryMul32].
+ */
+internal expect fun montgomeryMul(
+    a: Int,
+    b: Int,
+    m: Int,
+    mInv: Int,
+): Int
+
+/**
+ * [montgomeryMul] on 32-bit words: t * m and a * b have the same low word (that is what t is
+ * for), so (a * b - t * m) / 2^32 is the difference of their high words, with no borrow, and an
+ * `Int` product wraps to exactly the low word t needs.
+ */
+internal fun montgomeryMul32(
+    a: Int,
+    b: Int,
+    m: Int,
+    mInv: Int,
+): Int = mulHi32(a, b) - mulHi32(a * b * mInv, m)
+
+/**
+ * [mulHi] from 32-bit operations alone: four 16x16-bit products and a carry. Constant time
+ * where [Int] multiplication is (Kotlin/JS compiles it to `Math.imul`, a single machine
+ * multiply); the rest is masks, shifts by constants and adds, with no branch.
+ *
+ * With a = aHi * 2^16 + aLo, aLo = a and 0xFFFF unsigned and aHi = a shr 16 signed (b alike),
+ * a * b = aHi bHi 2^32 + (aHi bLo + aLo bHi) 2^16 + aLo bLo. Each cross product fits in an
+ * [Int] (|aHi| <= 2^15, aLo < 2^16), aLo bLo fits in 32 unsigned bits, and the three low halves
+ * that can carry into the high word sum to less than 3 * 2^16, so nothing overflows but the
+ * final sum, whose true value is the result and fits.
+ */
+internal fun mulHi32(
+    a: Int,
+    b: Int,
+): Int {
+    val aLo = a and 0xFFFF
+    val aHi = a shr 16
+    val bLo = b and 0xFFFF
+    val bHi = b shr 16
+    val ll = aLo * bLo
+    val hl = aHi * bLo
+    val lh = aLo * bHi
+    val carry = ((hl and 0xFFFF) + (lh and 0xFFFF) + (ll ushr 16)) ushr 16
+    return aHi * bHi + (hl shr 16) + (lh shr 16) + carry
+}

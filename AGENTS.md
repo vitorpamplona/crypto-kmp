@@ -16,23 +16,31 @@ anything else) can hash, MAC and encrypt without pulling in a Nostr library.
   (`MacInstance`, HMAC), `kdf` (`Hkdf`), `aes` (`AESGCM`, `AESCBC`), `chacha` (ChaCha20,
   Poly1305, ChaCha20-Poly1305, XChaCha20-Poly1305), `curve25519` (X25519, Ed25519), `ec` (P-256
   ECDH: `P256`, over `P256Field` and `P256Point`, room for P-384 and ECDSA later), `sha3`
-  (SHA3-256/512, SHAKE128/256 over an unrolled Keccak-f[1600]; `digest`'s `KeccakDigest` is the
-  original-padding Bouncy Castle port), `mlkem` (`MlKem768`), `mldsa` (`MlDsa44`), `xwing`
+  (SHA3-256/512, SHAKE128/256 over an unrolled Keccak-f[1600], the `expect class Keccak`:
+  `Keccak64` on 25 `Long` lanes everywhere but Kotlin/JS, `Keccak32` in `portableMain` on 50
+  bit-interleaved `Int` words there; `digest`'s `KeccakDigest` is the original-padding Bouncy
+  Castle port), `mlkem` (`MlKem768`), `mldsa` (`MlDsa44`), `xwing`
   (`XWing`), `hpke` (`Hpke`, RFC 9180 base mode), `random`
   (`RandomInstance`, `SecureRandom`), plus `SymmetricCipher` and `equalsConstantTime` at the root.
   The post-quantum objects take keys as bytes and also as prepared keys parsed once
   (`MlKem768.EncapsulationKey` / `DecapsulationKey`, `MlDsa44.PublicKey` / `PrivateKey`,
   `XWing.PublicKey` / `PrivateKey`, which `Hpke` takes too): each keeps the decoded key and its
-  expanded matrix, the byte calls parse one and run the same code, and the secret ones have
-  `wipe()` (`AutoCloseable`). Each holds an internal `platformKey` slot for a platform backend's
-  own key object.
-- Source sets: `jvmAndroid` (JCA, shared by JVM and Android); `nonJvmMain` (`AESGCM` over the
+  expanded matrix, the byte calls parse one and run the same Kotlin code where no platform
+  backend took the bytes first, and the secret ones have
+  `wipe()` (`AutoCloseable`). The ML-KEM and ML-DSA ones keep a backend's parsed key in a
+  `PlatformKeySlot`, made on first use and dropped by `wipe()`, so a prepared call on JCA does
+  not import the key again.
+- Source sets: `jvmAndroid` (JCA, shared by JVM and Android, including `JcaMlKem768`,
+  `JcaMlDsa44` and `JcaX25519`: the actuals of the internal `platformMlKem768`, `platformMlDsa44`
+  and `platformX25519` seams that `MlKem768`, `MlDsa44`, `X25519` and, through `XWingPlatform`,
+  `XWing` call first, each over a parsed `PlatformKey`); `nonJvmMain` (`AESGCM` over the
   platform's `gcmKey`, SHA-512 for Ed25519 and `SecureRandom` every other target uses) above
   `appleMain` (CommonCrypto where it has the algorithm, including AES-CTR under `CtrGcmKey` for
   GCM) and `portableMain` (the Kotlin digests, HMAC, AES-CBC and bitsliced `AesGcmKey` for the
   targets with no platform library). `portableMain` is above `linuxMain` (`getrandom`), `jsMain`
-  and `wasmJsMain` (`crypto.getRandomValues`); those three bring only their entropy source and
-  `mul64`.
+  and `wasmJsMain` (`crypto.getRandomValues`); those three bring only their entropy source,
+  `mul64`, `mulHi` and `montgomeryMul`, and their `Keccak` typealias (`Keccak32` on JS,
+  `Keccak64` elsewhere).
 - `benchmark/` — not published: kotlinx-benchmark against JCA and Bouncy Castle (JVM) and noble,
   TweetNaCl and node:crypto (JS), plus Wasm; results and the improvement list in `BENCHMARKS.md`.
   Its dependencies stay in that module; its tests check every library gives the same bytes.
@@ -65,12 +73,24 @@ anything else) can hash, MAC and encrypt without pulling in a Nostr library.
   sign too: write `w.toUnsignedLong()` for a secret `Int` and `(b.toInt() and 0xFF).toLong()`
   for a secret `Byte` (`b.toUnsignedLong()`), never `toLong() and mask`; a JVM test greps for it.
   Multiply by a constant with few set bits (4, 5, 19) with shifts and adds (`times5`,
-  `times19`), which cost far less than `mul64` on JS.
+  `times19`), which cost far less than `mul64` on JS. Code that only needs the high half of an
+  `Int` product takes `mulHi` (ML-KEM's compression), and a Montgomery product of `Int`s
+  `montgomeryMul` (ML-DSA): the native 64-bit form off JS, four or eight `Math.imul`s and no
+  `Long` on it. A hot loop on JS keeps to `Int` (Keccak's 32-bit lanes, the bit packers'
+  accumulators): every emulated `Long` operation allocates there.
 - **Prefer the platform's implementation** where it is fast and present (JCA, CommonCrypto), and
   keep a pure-Kotlin one for the targets without it. "Fast" is measured, not assumed: Java 17's
   SunJCE ChaCha20-Poly1305 is slower than the Kotlin one, so `JcaChaCha20Poly1305` takes a named
   provider only when it wins (BoringSSL, or SunJCE with HotSpot's intrinsics) and checks its
-  output against Kotlin's first. Every primitive gets known-answer vectors in
+  output against Kotlin's first. The post-quantum backends follow it per operation: OpenJDK's
+  ML-KEM (SunJCE) and ML-DSA (SUN) from Java 21, 1.2-2x as fast as the Kotlin code, but not on
+  17.0.21, where its backport is slower; Android's Conscrypt for X25519 and ML-DSA
+  verification; never SunEC's X25519, which is slower than the Kotlin ladder. Keys go in as their
+  RFC 9935, RFC 9881 and RFC 8410 encodings and ML-KEM's m and ML-DSA's rnd through `GivenBytes`;
+  what JCA can't do (an ML-DSA context, a key pair with its expanded private key) stays on Kotlin,
+  and so does any call JCA throws on. `KotlinOnly.run` turns them off for a block: the checks and
+  `PlatformBackendsTest`, which runs every shared post-quantum vector set both ways, use it.
+  Every primitive gets known-answer vectors in
   `commonTest`, so each platform is held to the same bytes, plus a JVM test against JCA where JCA
   has the algorithm.
 - `commonMain` and `commonTest` stay free of JVM-only APIs: the Linux, Apple and web targets

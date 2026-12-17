@@ -1,0 +1,106 @@
+/*
+ * Copyright (c) 2025 Vitor Pamplona
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of
+ * this software and associated documentation files (the "Software"), to deal in
+ * the Software without restriction, including without limitation the rights to use,
+ * copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the
+ * Software, and to permit persons to whom the Software is furnished to do so,
+ * subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+ * FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+ * COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN
+ * AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+ * WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ */
+package com.vitorpamplona.crypto.mldsa
+
+import com.vitorpamplona.crypto.montgomeryMul32
+import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * [MlDsaPoly.mulMont] (this target's montgomeryMul) and [montgomeryMul32] (the Kotlin/JS one,
+ * here on every target) against the reference's montgomery_reduce on the 64-bit product, over
+ * its whole domain |a * b| < q * 2^31: edge values and random ones.
+ */
+class MlDsaMontgomeryTest {
+    private val q = MlDsaPoly.Q
+    private val qinv = 58728449
+
+    private fun reference(
+        a: Int,
+        b: Int,
+    ): Int {
+        val p = a.toLong() * b.toLong()
+        val t = p.toInt() * qinv
+        return ((p - t.toLong() * q) shr 32).toInt()
+    }
+
+    private fun inDomain(
+        a: Int,
+        b: Int,
+    ): Boolean {
+        val p = a.toLong() * b.toLong()
+        val bound = q.toLong() shl 31
+        return p < bound && p > -bound
+    }
+
+    private fun check(
+        a: Int,
+        b: Int,
+    ) {
+        if (!inDomain(a, b)) return
+        val r = MlDsaPoly.mulMont(a, b)
+        assertEquals(reference(a, b), r, "mulMont($a, $b)")
+        assertEquals(r, montgomeryMul32(a, b, q, qinv), "montgomeryMul32($a, $b)")
+        assertTrue(r > -q && r < q, "mulMont($a, $b) = $r outside (-q, q)")
+    }
+
+    @Test
+    fun edgeValues() {
+        val edges = mutableListOf(0, 1, 2, q - 1, q, q + 1, q / 2, q / 2 + 1, 41978, 0x7FFF, 0x8000, 0xFFFF, 0x10000)
+        for (k in 2..16) edges += k * q
+        for (s in 17 until 31) {
+            edges += 1 shl s
+            edges += (1 shl s) - 1
+        }
+        edges += Int.MAX_VALUE
+        val all = edges.flatMap { listOf(it, -it) }.distinct()
+        for (a in all) for (b in all) check(a, b)
+        // Products at the edge of the domain.
+        val bound = (q.toLong() shl 31) - 1
+        for (a in listOf(q, 9 * q, 1 shl 20, 1 shl 23, (1 shl 31) - 1)) {
+            val b = (bound / a).toInt()
+            for (sa in listOf(a, -a)) for (sb in listOf(b, -b, b - 1, -b + 1)) check(sa, sb)
+        }
+    }
+
+    @Test
+    fun zetasTimesCoefficients() {
+        // The NTT's products: every zeta against coefficients up to 9q in magnitude.
+        val random = Random(204)
+        for (z in MlDsaPoly.ZETAS) {
+            repeat(200) { check(z, random.nextInt(-9 * q, 9 * q + 1)) }
+            check(z, 9 * q)
+            check(z, -9 * q)
+        }
+    }
+
+    @Test
+    fun randomValues() {
+        val random = Random(0x6d6f6e74)
+        repeat(200_000) {
+            check(random.nextInt(-q, q), random.nextInt(-q, q))
+            check(random.nextInt(-(1 shl 26), 1 shl 26), random.nextInt(-(1 shl 26), 1 shl 26))
+            check(random.nextInt(), random.nextInt(-256, 257))
+        }
+    }
+}

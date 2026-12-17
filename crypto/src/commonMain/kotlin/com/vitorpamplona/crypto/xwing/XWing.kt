@@ -26,7 +26,6 @@ import com.vitorpamplona.crypto.random.RandomInstance
 import com.vitorpamplona.crypto.sha3.SHA3_256_RATE
 import com.vitorpamplona.crypto.sha3.Shake
 import com.vitorpamplona.crypto.sha3.sha3
-import kotlin.concurrent.Volatile
 
 /**
  * X-Wing, the hybrid ML-KEM-768 + X25519 KEM of draft-connolly-cfrg-xwing-kem-06 (HPKE KEM id
@@ -64,6 +63,7 @@ public object XWing {
 
     /** The 1,216-byte public key of [privateKey]. */
     public fun publicKey(privateKey: ByteArray): ByteArray {
+        XWingPlatform.publicKey(privateKey)?.let { return it }
         val key = PrivateKey.fromBytes(privateKey)
         try {
             return key.publicKey.toByteArray()
@@ -160,6 +160,7 @@ public object XWing {
         ciphertext: ByteArray,
     ): ByteArray {
         require(ciphertext.size == CIPHERTEXT_SIZE) { "X-Wing ciphertext must be 1120 bytes" }
+        XWingPlatform.decapsulate(privateKey, ciphertext)?.let { return it }
         val key = PrivateKey.fromBytes(privateKey)
         try {
             return decapsulate(key, ciphertext)
@@ -195,18 +196,14 @@ public object XWing {
 
     /**
      * A parsed X-Wing public key: its ML-KEM-768 half as a [MlKem768.EncapsulationKey]
-     * (t-hat decoded, A^T expanded, H(ek) computed: 12 polynomials of 256 `Int`s, 12 KiB) and
-     * its 32-byte X25519 half, so each [encapsulate] skips that work. Public data, immutable:
-     * share it between threads freely.
+     * (t-hat decoded, A^T and H(ek) made on first use: 12 polynomials of 256 `Int`s, 12 KiB, or
+     * the platform ML-KEM's key object where that runs) and its 32-byte X25519 half, so each
+     * [encapsulate] skips that work. Public data: share it between threads freely.
      */
     public class PublicKey internal constructor(
         internal val mlKem: MlKem768.EncapsulationKey,
         internal val x25519: ByteArray,
     ) {
-        /** Room for a platform backend's own key object; null where the Kotlin code does the work. */
-        @Volatile
-        internal var platformKey: Any? = null
-
         /** The 1,216-byte encoding, ML-KEM-768 encapsulation key || X25519 public key. */
         public fun toByteArray(): ByteArray = mlKem.toByteArray() + x25519
 
@@ -248,10 +245,6 @@ public object XWing {
     ) : AutoCloseable {
         private var wiped = false
 
-        /** Room for a platform backend's own key object; null where the Kotlin code does the work. */
-        @Volatile
-        internal var platformKey: Any? = null
-
         internal fun liveX25519(): ByteArray {
             check(!wiped) { "X-Wing private key was wiped" }
             return x25519Private
@@ -269,7 +262,6 @@ public object XWing {
             seed.fill(0)
             mlKem.wipe()
             x25519Private.fill(0)
-            platformKey = null
         }
 
         /** [wipe]. */
@@ -307,7 +299,7 @@ public object XWing {
     }
 
     /** SHA3-256(ss_M || ss_X || ct_X || pk_X || XWingLabel), absorbed in pieces, the sponge wiped. */
-    private fun combiner(
+    internal fun combiner(
         ssM: ByteArray,
         ssX: ByteArray,
         ctX: ByteArray,

@@ -20,6 +20,7 @@
  */
 package com.vitorpamplona.crypto.mlkem
 
+import com.vitorpamplona.crypto.PlatformKeySlot
 import com.vitorpamplona.crypto.mlkem.MlKemPoly.N
 import com.vitorpamplona.crypto.mlkem.MlKemPoly.POLY_BYTES
 import com.vitorpamplona.crypto.mlkem.MlKemPoly.Q
@@ -28,7 +29,6 @@ import com.vitorpamplona.crypto.sha3.SHA3_512_RATE
 import com.vitorpamplona.crypto.sha3.Shake
 import com.vitorpamplona.crypto.sha3.sha3
 import com.vitorpamplona.crypto.sha3.sha3256
-import kotlin.concurrent.Volatile
 
 /**
  * FIPS 203 ML-KEM-768: k = 3, eta1 = eta2 = 2, du = 10, dv = 4. Keys and ciphertexts are the
@@ -45,6 +45,9 @@ import kotlin.concurrent.Volatile
  * [DecapsulationKey.fromBytes] (or [decapsulationKeyFromSeed]) run those key checks, decode the
  * key and expand its matrix A once, and the [encapsulate] and [decapsulate] overloads that take
  * them skip that work on every call. The byte-array calls parse a key and run the same code.
+ * Where the platform's ML-KEM runs instead (OpenJDK from Java 21, an Android provider), the
+ * byte-array calls hand it the bytes, and a parsed key keeps the provider's own key object,
+ * made on its first call, so it is not imported again.
  */
 public object MlKem768 {
     public const val ENCAPSULATION_KEY_SIZE: Int = 1184
@@ -185,6 +188,10 @@ public object MlKem768 {
     ): MlKemEncapsulation {
         require(randomness.size == ENCAPSULATION_RANDOMNESS_SIZE) { "ML-KEM randomness must be 32 bytes" }
         require(encapsulationKey.valid) { "invalid ML-KEM-768 encapsulation key" }
+        platformMlKem768?.let { backend ->
+            val handle = encapsulationKey.platform.get(backend) { backend.encapsulationKey(encapsulationKey.encoded) }
+            if (handle != null) backend.encapsulate(handle, randomness)?.let { return it }
+        }
         // (K, r) = G(m || H(ek)), hashed in pieces: no copy of m to wipe.
         val g = sha3(SHA3_512_RATE, 64, randomness, encapsulationKey.hash)
         val r = g.copyOfRange(32, 64)
@@ -207,9 +214,14 @@ public object MlKem768 {
         ciphertext: ByteArray,
     ): ByteArray {
         require(ciphertext.size == CIPHERTEXT_SIZE) { "ML-KEM-768 ciphertext must be 1088 bytes" }
+        // A platform backend parses the bytes itself; an invalid key falls through to fromBytes,
+        // which throws.
+        platformMlKem768?.let { backend ->
+            if (isValidDecapsulationKey(decapsulationKey)) backend.decapsulate(decapsulationKey, ciphertext)?.let { return it }
+        }
         val key = DecapsulationKey.fromBytes(decapsulationKey)
         try {
-            return decapsulate(key, ciphertext)
+            return decapsulateKotlin(key, ciphertext)
         } finally {
             key.wipe()
         }
@@ -226,7 +238,27 @@ public object MlKem768 {
         ciphertext: ByteArray,
     ): ByteArray {
         require(ciphertext.size == CIPHERTEXT_SIZE) { "ML-KEM-768 ciphertext must be 1088 bytes" }
-        val dk = decapsulationKey
+        decapsulationKey.liveS()
+        platformMlKem768?.let { backend ->
+            val handle =
+                decapsulationKey.platform.get(backend) {
+                    val encoded = decapsulationKey.toByteArray()
+                    try {
+                        backend.decapsulationKey(encoded)
+                    } finally {
+                        encoded.fill(0)
+                    }
+                }
+            if (handle != null) backend.decapsulate(handle, ciphertext)?.let { return it }
+        }
+        return decapsulateKotlin(decapsulationKey, ciphertext)
+    }
+
+    /** Decaps_internal on the Kotlin code, for a [ciphertext] of the right length. */
+    private fun decapsulateKotlin(
+        dk: DecapsulationKey,
+        ciphertext: ByteArray,
+    ): ByteArray {
         val ek = dk.encapsulationKey
         val s = dk.liveS()
         val m = decrypt(s, ciphertext)
@@ -295,27 +327,33 @@ public object MlKem768 {
     }
 
     /**
-     * A parsed ML-KEM-768 encapsulation key: the 1,184-byte encoding with t-hat decoded, the
-     * matrix A^T expanded from rho and H(ek) computed once, so each [encapsulate] skips them
-     * (a third of the byte-array call's time or more). It holds 12 polynomials of 256 `Int`s
-     * (12 KiB) beside its encoding. Public data, immutable: share it between threads freely.
+     * A parsed ML-KEM-768 encapsulation key: the 1,184-byte encoding with t-hat decoded, and
+     * the matrix A^T and H(ek) made on the first [encapsulate] that needs them, so later calls
+     * skip them (a third of the byte-array call's time or more). It holds 12 polynomials of 256
+     * `Int`s (12 KiB) beside its encoding once expanded. Where the platform's ML-KEM is in use it
+     * keeps that provider's key object instead, made on the first call. Public data: share it
+     * between threads freely.
      * Make one with [fromBytes] (which runs FIPS 203 §7.2's check), or take a
      * [DecapsulationKey]'s.
      */
     public class EncapsulationKey internal constructor(
-        private val encoded: ByteArray,
+        internal val encoded: ByteArray,
         internal val tHat: Array<IntArray>,
-        internal val aT: Array<Array<IntArray>>,
-        internal val hash: ByteArray,
+        expandedAT: Array<Array<IntArray>>?,
+        knownHash: ByteArray?,
         /** False only for a [DecapsulationKey]'s embedded ek that fails §7.2: it cannot encapsulate. */
         internal val valid: Boolean,
     ) {
-        /**
-         * Room for a platform backend's own key object, built from [toByteArray] the first time
-         * it is needed; null where the Kotlin code does the work.
-         */
-        @Volatile
-        internal var platformKey: Any? = null
+        /** A^T, expanded from rho on the Kotlin code's first use (a platform backend needs none). */
+        internal val aT: Array<Array<IntArray>> by lazy {
+            expandedAT ?: matrix(encoded.copyOfRange(POLYVEC_BYTES, POLYVEC_BYTES + 32), transposed = true)
+        }
+
+        /** H(ek), hashed on first use. */
+        internal val hash: ByteArray by lazy { knownHash ?: sha3256(encoded) }
+
+        /** The platform backend's own key object, made from [encoded] on first use. */
+        internal val platform = PlatformKeySlot()
 
         /** The 1,184-byte encoding, a copy. */
         public fun toByteArray(): ByteArray = encoded.copyOf()
@@ -334,17 +372,7 @@ public object MlKem768 {
                 require(encapsulationKey.size == ENCAPSULATION_KEY_SIZE) { "invalid ML-KEM-768 encapsulation key" }
                 val t = decodeT(encapsulationKey)
                 require(modulusHolds(t)) { "invalid ML-KEM-768 encapsulation key" }
-                return fromChecked(encapsulationKey.copyOf(), t, sha3256(encapsulationKey), valid = true)
-            }
-
-            internal fun fromChecked(
-                ek: ByteArray,
-                t: Array<IntArray>,
-                hash: ByteArray,
-                valid: Boolean,
-            ): EncapsulationKey {
-                val rho = ek.copyOfRange(POLYVEC_BYTES, POLYVEC_BYTES + 32)
-                return EncapsulationKey(ek, t, matrix(rho, transposed = true), hash, valid)
+                return EncapsulationKey(encapsulationKey.copyOf(), t, null, null, valid = true)
             }
         }
     }
@@ -354,9 +382,11 @@ public object MlKem768 {
      * its [encapsulationKey] parsed as [EncapsulationKey] is (t-hat, A^T, H(ek)), with the
      * FIPS 203 §7.3 hash check run once, at [fromBytes]. Each [decapsulate] then skips the
      * hash, the decoding and A's expansion. It holds 15 polynomials of 256 `Int`s (about
-     * 15 KiB) and the 1,184-byte ek.
+     * 15 KiB) and the 1,184-byte ek, and, where the platform's ML-KEM is in use, that
+     * provider's key object, made on the first [decapsulate].
      *
-     * It holds secrets: [wipe] (or [close], for `use { }`) zeroes s-hat and z, after which
+     * It holds secrets: [wipe] (or [close], for `use { }`) zeroes s-hat and z and drops (and,
+     * where the provider can, destroys) the provider's key object, after which
      * [decapsulate] and [toByteArray] throw [IllegalStateException]. Decapsulations may run on
      * several threads at once; [wipe] must not race them.
      */
@@ -368,9 +398,8 @@ public object MlKem768 {
     ) : AutoCloseable {
         private var wiped = false
 
-        /** Room for a platform backend's own key object; null where the Kotlin code does the work. */
-        @Volatile
-        internal var platformKey: Any? = null
+        /** The platform backend's own key object, made from [toByteArray] on first use. */
+        internal val platform = PlatformKeySlot()
 
         internal fun liveS(): Array<IntArray> {
             check(!wiped) { "ML-KEM-768 decapsulation key was wiped" }
@@ -393,7 +422,7 @@ public object MlKem768 {
             wiped = true
             for (p in sHat) p.fill(0)
             z.fill(0)
-            platformKey = null
+            platform.clear()
         }
 
         /** [wipe]. */
@@ -413,7 +442,7 @@ public object MlKem768 {
                 val h = sha3256(ek)
                 require(hashMatches(h, decapsulationKey)) { "invalid ML-KEM-768 decapsulation key" }
                 val t = decodeT(ek)
-                val encapsulationKey = EncapsulationKey.fromChecked(ek, t, h, valid = modulusHolds(t))
+                val encapsulationKey = EncapsulationKey(ek, t, null, h, valid = modulusHolds(t))
                 val zOffset = POLYVEC_BYTES + ENCAPSULATION_KEY_SIZE + 32
                 return DecapsulationKey(decodeS(decapsulationKey), encapsulationKey, decapsulationKey.copyOfRange(zOffset, zOffset + 32))
             }
