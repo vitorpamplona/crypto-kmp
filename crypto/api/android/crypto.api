@@ -323,6 +323,8 @@ public final class com/vitorpamplona/crypto/mldsa/MlDsa44$PrivateKey$Companion {
 
 public final class com/vitorpamplona/crypto/mldsa/MlDsa44$PublicKey {
 	public static final field Companion Lcom/vitorpamplona/crypto/mldsa/MlDsa44$PublicKey$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
 	public final fun toByteArray ()[B
 	public fun toString ()Ljava/lang/String;
 }
@@ -375,7 +377,10 @@ public final class com/vitorpamplona/crypto/mlkem/MlKem768$DecapsulationKey$Comp
 
 public final class com/vitorpamplona/crypto/mlkem/MlKem768$EncapsulationKey {
 	public static final field Companion Lcom/vitorpamplona/crypto/mlkem/MlKem768$EncapsulationKey$Companion;
+	public fun equals (Ljava/lang/Object;)Z
 	public final fun hash ()[B
+	public fun hashCode ()I
+	public final fun isValid ()Z
 	public final fun toByteArray ()[B
 	public fun toString ()Ljava/lang/String;
 }
@@ -532,6 +537,8 @@ public final class com/vitorpamplona/crypto/xwing/XWing$PrivateKey$Companion {
 
 public final class com/vitorpamplona/crypto/xwing/XWing$PublicKey {
 	public static final field Companion Lcom/vitorpamplona/crypto/xwing/XWing$PublicKey$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
 	public final fun toByteArray ()[B
 	public fun toString ()Ljava/lang/String;
 }

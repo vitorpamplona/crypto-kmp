@@ -562,6 +562,11 @@ public object MlDsa44 {
         /** The 1,312-byte encoding rho || t1, a copy. */
         public fun toByteArray(): ByteArray = encoded.copyOf()
 
+        /** Equal to another public key with the same encoding (public data: not constant time). */
+        override fun equals(other: Any?): Boolean = other is PublicKey && other.encoded.contentEquals(encoded)
+
+        override fun hashCode(): Int = encoded.contentHashCode()
+
         override fun toString(): String = "MlDsa44.PublicKey(<$PUBLIC_KEY_SIZE bytes>)"
 
         public companion object {

@@ -457,6 +457,8 @@ final object com.vitorpamplona.crypto.mldsa/MlDsa44 { // com.vitorpamplona.crypt
     }
 
     final class PublicKey { // com.vitorpamplona.crypto.mldsa/MlDsa44.PublicKey|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // com.vitorpamplona.crypto.mldsa/MlDsa44.PublicKey.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // com.vitorpamplona.crypto.mldsa/MlDsa44.PublicKey.hashCode|hashCode(){}[0]
         final fun toByteArray(): kotlin/ByteArray // com.vitorpamplona.crypto.mldsa/MlDsa44.PublicKey.toByteArray|toByteArray(){}[0]
         final fun toString(): kotlin/String // com.vitorpamplona.crypto.mldsa/MlDsa44.PublicKey.toString|toString(){}[0]
 
@@ -507,7 +509,12 @@ final object com.vitorpamplona.crypto.mlkem/MlKem768 { // com.vitorpamplona.cryp
     }
 
     final class EncapsulationKey { // com.vitorpamplona.crypto.mlkem/MlKem768.EncapsulationKey|null[0]
+        final val isValid // com.vitorpamplona.crypto.mlkem/MlKem768.EncapsulationKey.isValid|{}isValid[0]
+            final fun <get-isValid>(): kotlin/Boolean // com.vitorpamplona.crypto.mlkem/MlKem768.EncapsulationKey.isValid.<get-isValid>|<get-isValid>(){}[0]
+
+        final fun equals(kotlin/Any?): kotlin/Boolean // com.vitorpamplona.crypto.mlkem/MlKem768.EncapsulationKey.equals|equals(kotlin.Any?){}[0]
         final fun hash(): kotlin/ByteArray // com.vitorpamplona.crypto.mlkem/MlKem768.EncapsulationKey.hash|hash(){}[0]
+        final fun hashCode(): kotlin/Int // com.vitorpamplona.crypto.mlkem/MlKem768.EncapsulationKey.hashCode|hashCode(){}[0]
         final fun toByteArray(): kotlin/ByteArray // com.vitorpamplona.crypto.mlkem/MlKem768.EncapsulationKey.toByteArray|toByteArray(){}[0]
         final fun toString(): kotlin/String // com.vitorpamplona.crypto.mlkem/MlKem768.EncapsulationKey.toString|toString(){}[0]
 
@@ -569,6 +576,8 @@ final object com.vitorpamplona.crypto.xwing/XWing { // com.vitorpamplona.crypto.
     }
 
     final class PublicKey { // com.vitorpamplona.crypto.xwing/XWing.PublicKey|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // com.vitorpamplona.crypto.xwing/XWing.PublicKey.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // com.vitorpamplona.crypto.xwing/XWing.PublicKey.hashCode|hashCode(){}[0]
         final fun toByteArray(): kotlin/ByteArray // com.vitorpamplona.crypto.xwing/XWing.PublicKey.toByteArray|toByteArray(){}[0]
         final fun toString(): kotlin/String // com.vitorpamplona.crypto.xwing/XWing.PublicKey.toString|toString(){}[0]
 

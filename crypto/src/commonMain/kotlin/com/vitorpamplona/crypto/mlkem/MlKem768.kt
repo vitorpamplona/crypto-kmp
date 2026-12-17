@@ -372,11 +372,27 @@ public object MlKem768 {
         /** The platform backend's own key object, made from [encoded] on first use. */
         internal val platform = PlatformKeySlot()
 
+        /**
+         * Whether this key passes FIPS 203 §7.2's modulus check, so that [encapsulate] takes it.
+         * Always true for one from [fromBytes] or key generation; a [DecapsulationKey.fromBytes]'s
+         * embedded key can fail it (decapsulation does not check ek), and [encapsulate] then
+         * throws [IllegalArgumentException].
+         */
+        public val isValid: Boolean get() = valid
+
         /** The 1,184-byte encoding, a copy. */
         public fun toByteArray(): ByteArray = encoded.copyOf()
 
-        /** H(ek) = SHA3-256 of the encoding, a copy. */
+        /**
+         * H(ek), FIPS 203's hash of the encapsulation key (SHA3-256 of the encoding): the 32
+         * bytes a decapsulation key embeds after ek. A copy.
+         */
         public fun hash(): ByteArray = hash.copyOf()
+
+        /** Equal to another encapsulation key with the same encoding (public data: not constant time). */
+        override fun equals(other: Any?): Boolean = other is EncapsulationKey && other.encoded.contentEquals(encoded)
+
+        override fun hashCode(): Int = encoded.contentHashCode()
 
         override fun toString(): String = "MlKem768.EncapsulationKey(<$ENCAPSULATION_KEY_SIZE bytes>)"
 
@@ -405,7 +421,8 @@ public object MlKem768 {
      * It holds secrets: [wipe] (or [close], for `use { }`) zeroes s-hat and z and drops (and,
      * where the provider can, destroys) the provider's key object, after which
      * [decapsulate] and [toByteArray] throw [IllegalStateException]. Decapsulations may run on
-     * several threads at once; [wipe] must not race them.
+     * several threads at once; [wipe] must not race them. Two keys are equal only when they are
+     * the same object: comparing secrets is left to the caller, in constant time.
      */
     public class DecapsulationKey internal constructor(
         private val sHat: Array<IntArray>,

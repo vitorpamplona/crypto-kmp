@@ -208,6 +208,11 @@ public object XWing {
         /** The 1,216-byte encoding, ML-KEM-768 encapsulation key || X25519 public key. */
         public fun toByteArray(): ByteArray = mlKem.toByteArray() + x25519
 
+        /** Equal to another public key with the same encoding (public data: not constant time). */
+        override fun equals(other: Any?): Boolean = other is PublicKey && other.mlKem == mlKem && other.x25519.contentEquals(x25519)
+
+        override fun hashCode(): Int = 31 * mlKem.hashCode() + x25519.contentHashCode()
+
         override fun toString(): String = "XWing.PublicKey(<$PUBLIC_KEY_SIZE bytes>)"
 
         public companion object {
