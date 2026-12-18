@@ -96,8 +96,13 @@ public object MlDsa44 {
         expanded.fill(0)
 
         val a = expandA(rho)
-        val s1 = Array(L) { IntArray(N).also { p -> MlDsaPoly.uniformEta2(p, rhoPrime, it) } }
-        val s2 = Array(K) { IntArray(N).also { p -> MlDsaPoly.uniformEta2(p, rhoPrime, L + it) } }
+        // One SHAKE256 and block buffer for the eight secret polynomials, wiped after.
+        val xof = Shake.shake256()
+        val block = ByteArray(MlDsaPoly.SHAKE256_BLOCK_BYTES)
+        val s1 = Array(L) { IntArray(N).also { p -> MlDsaPoly.uniformEta2(p, rhoPrime, it, xof, block) } }
+        val s2 = Array(K) { IntArray(N).also { p -> MlDsaPoly.uniformEta2(p, rhoPrime, L + it, xof, block) } }
+        xof.reset()
+        block.fill(0)
         val s1Hat = Array(L) { s1[it].copyOf().also(MlDsaPoly::ntt) }
 
         val t1 = Array(K) { IntArray(N) }
@@ -332,6 +337,9 @@ public object MlDsa44 {
         val h = Array(K) { IntArray(N) }
         val cp = IntArray(N)
         val w1Packed = ByteArray(K * W1_BYTES)
+        // ExpandMask's sponge and output, made once for every restart.
+        val maskXof = Shake.shake256()
+        val maskBytes = ByteArray(Z_BYTES)
         try {
             // rho'' = H(K || rnd || mu, 64); the sponge held K, so it is wiped.
             val hp = Shake.shake256()
@@ -348,7 +356,7 @@ public object MlDsa44 {
             val sig = ByteArray(SIGNATURE_SIZE)
             var nonce = 0
             while (true) {
-                for (i in 0 until L) expandMask(y[i], rhoPrime, L * nonce + i)
+                for (i in 0 until L) expandMask(y[i], rhoPrime, L * nonce + i, maskXof, maskBytes)
                 nonce++
                 for (i in 0 until L) {
                     y[i].copyInto(z[i])
@@ -423,6 +431,8 @@ public object MlDsa44 {
             for (p in h) p.fill(0)
             cp.fill(0)
             w1Packed.fill(0)
+            maskXof.reset()
+            maskBytes.fill(0)
         }
     }
 
@@ -488,11 +498,9 @@ public object MlDsa44 {
 
         val w1Packed = ByteArray(K * W1_BYTES)
         val w1 = IntArray(N)
-        val ct1 = IntArray(N)
         for (i in 0 until K) {
             MlDsaPoly.pointwiseAcc(w1, a[i], z)
-            MlDsaPoly.pointwise(ct1, cp, t1[i])
-            MlDsaPoly.sub(w1, w1, ct1)
+            MlDsaPoly.subPointwise(w1, cp, t1[i])
             MlDsaPoly.reduce(w1)
             MlDsaPoly.invNttToMont(w1)
             MlDsaPoly.caddq(w1)
@@ -657,28 +665,33 @@ public object MlDsa44 {
         }
     }
 
-    private fun expandA(rho: ByteArray): Array<Array<IntArray>> = Array(K) { i -> Array(L) { j -> IntArray(N).also { MlDsaPoly.uniform(it, rho, (i shl 8) + j) } } }
+    /** ExpandA: the 16 polynomials of A-hat, on one SHAKE128 and block buffer (public data). */
+    private fun expandA(rho: ByteArray): Array<Array<IntArray>> {
+        val xof = Shake.shake128()
+        val block = ByteArray(MlDsaPoly.SHAKE128_BLOCK_BYTES)
+        return Array(K) { i -> Array(L) { j -> IntArray(N).also { MlDsaPoly.uniform(it, rho, (i shl 8) + j, xof, block) } } }
+    }
 
-    /** ExpandMask's polynomial: BitUnpack of SHAKE256(rho'' || kappa) with gamma1 = 2^17. */
+    /**
+     * ExpandMask's polynomial: BitUnpack of SHAKE256(rho'' || kappa) with gamma1 = 2^17, on the
+     * caller's [xof] (reset first) and [Z_BYTES]-byte [buf], which hold secrets afterwards: the
+     * caller resets and wipes them once done.
+     */
     private fun expandMask(
         y: IntArray,
         rhoPrime: ByteArray,
         kappa: Int,
+        xof: Shake,
+        buf: ByteArray,
     ) {
-        val xof = Shake.shake256()
-        val buf = ByteArray(Z_BYTES)
-        try {
-            xof
-                .update(rhoPrime)
-                .update(kappa and 0xFF)
-                .update(kappa ushr 8)
-                .squeeze(buf)
-            MlDsaPoly.unpack18(y, buf, 0)
-            for (j in 0 until N) y[j] = GAMMA1 - y[j]
-        } finally {
-            xof.reset()
-            buf.fill(0)
-        }
+        xof.reset()
+        xof
+            .update(rhoPrime)
+            .update(kappa and 0xFF)
+            .update(kappa ushr 8)
+            .squeeze(buf, 0, Z_BYTES)
+        MlDsaPoly.unpack18(y, buf, 0)
+        for (j in 0 until N) y[j] = GAMMA1 - y[j]
     }
 
     /** s = eta - BitUnpack(3 bits). A 3-bit value above 2 * eta is not a valid key. */

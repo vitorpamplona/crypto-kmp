@@ -136,6 +136,15 @@ internal object MlDsaPoly {
         }
     }
 
+    /** c -= a * b, pointwise in the NTT domain: [pointwise] into a scratch polynomial and [sub], without the scratch. */
+    fun subPointwise(
+        c: IntArray,
+        a: IntArray,
+        b: IntArray,
+    ) {
+        for (i in 0 until N) c[i] -= mulMont(a[i], b[i])
+    }
+
     fun reduce(a: IntArray) {
         for (i in 0 until N) a[i] = reduce32(a[i])
     }
@@ -181,24 +190,41 @@ internal object MlDsaPoly {
         return false
     }
 
+    /** SHAKE128's block, what [uniform] reads at a time. */
+    const val SHAKE128_BLOCK_BYTES = 168
+
+    /** SHAKE256's block, what [uniformEta2] reads at a time. */
+    const val SHAKE256_BLOCK_BYTES = 136
+
     /** RejNTTPoly(rho || nonce): coefficients below q from SHAKE128, public input only. */
     fun uniform(
         a: IntArray,
         rho: ByteArray,
         nonce: Int,
+    ): Unit = uniform(a, rho, nonce, Shake.shake128(), ByteArray(SHAKE128_BLOCK_BYTES))
+
+    /**
+     * [uniform] on the caller's SHAKE128 [xof] (reset first) and [SHAKE128_BLOCK_BYTES]-byte [buf],
+     * so the 16 polynomials of A allocate them once (on Node.js an array over 64 bytes costs
+     * 1-2 µs).
+     */
+    fun uniform(
+        a: IntArray,
+        rho: ByteArray,
+        nonce: Int,
+        xof: Shake,
+        buf: ByteArray,
     ) {
-        val xof =
-            Shake
-                .shake128()
-                .update(rho)
-                .update(nonce and 0xFF)
-                .update(nonce ushr 8)
-        val buf = ByteArray(168)
+        xof.reset()
+        xof
+            .update(rho)
+            .update(nonce and 0xFF)
+            .update(nonce ushr 8)
         var ctr = 0
         while (ctr < N) {
-            xof.squeeze(buf)
+            xof.squeeze(buf, 0, SHAKE128_BLOCK_BYTES)
             var pos = 0
-            while (ctr < N && pos + 3 <= buf.size) {
+            while (ctr < N && pos + 3 <= SHAKE128_BLOCK_BYTES) {
                 val t =
                     ((buf[pos].toInt() and 0xFF) or ((buf[pos + 1].toInt() and 0xFF) shl 8) or ((buf[pos + 2].toInt() and 0xFF) shl 16)) and
                         0x7FFFFF
@@ -215,33 +241,48 @@ internal object MlDsaPoly {
         nonce: Int,
     ) {
         val xof = Shake.shake256()
-        val buf = ByteArray(136)
+        val buf = ByteArray(SHAKE256_BLOCK_BYTES)
         try {
-            xof
-                .update(rhoPrime)
-                .update(nonce and 0xFF)
-                .update(nonce ushr 8)
-            var ctr = 0
-            while (ctr < N) {
-                xof.squeeze(buf)
-                var pos = 0
-                while (ctr < N && pos < buf.size) {
-                    var t0 = buf[pos].toInt() and 0x0F
-                    var t1 = (buf[pos].toInt() and 0xFF) ushr 4
-                    pos++
-                    if (t0 < 15) {
-                        t0 -= ((205 * t0) ushr 10) * 5
-                        a[ctr++] = 2 - t0
-                    }
-                    if (t1 < 15 && ctr < N) {
-                        t1 -= ((205 * t1) ushr 10) * 5
-                        a[ctr++] = 2 - t1
-                    }
-                }
-            }
+            uniformEta2(a, rhoPrime, nonce, xof, buf)
         } finally {
             xof.reset()
             buf.fill(0)
+        }
+    }
+
+    /**
+     * [uniformEta2] on the caller's SHAKE256 [xof] (reset first) and [SHAKE256_BLOCK_BYTES]-byte
+     * [buf]. Both hold secrets afterwards: the caller resets and wipes them when done.
+     */
+    fun uniformEta2(
+        a: IntArray,
+        rhoPrime: ByteArray,
+        nonce: Int,
+        xof: Shake,
+        buf: ByteArray,
+    ) {
+        xof.reset()
+        xof
+            .update(rhoPrime)
+            .update(nonce and 0xFF)
+            .update(nonce ushr 8)
+        var ctr = 0
+        while (ctr < N) {
+            xof.squeeze(buf, 0, SHAKE256_BLOCK_BYTES)
+            var pos = 0
+            while (ctr < N && pos < SHAKE256_BLOCK_BYTES) {
+                var t0 = buf[pos].toInt() and 0x0F
+                var t1 = (buf[pos].toInt() and 0xFF) ushr 4
+                pos++
+                if (t0 < 15) {
+                    t0 -= ((205 * t0) ushr 10) * 5
+                    a[ctr++] = 2 - t0
+                }
+                if (t1 < 15 && ctr < N) {
+                    t1 -= ((205 * t1) ushr 10) * 5
+                    a[ctr++] = 2 - t1
+                }
+            }
         }
     }
 
