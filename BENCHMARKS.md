@@ -149,7 +149,8 @@ emulated `Long`s. Wasm is ahead of noble on both.
 
 SHA-3, SHAKE, ML-KEM-768, ML-DSA-44, X-Wing and HPKE against the libraries and native code a
 developer would otherwise reach for on each platform. Every library does the same work per call:
-the same seeds, keys parsed once beforehand, a fresh random value for each encapsulation and
+the same seeds, keys in the form its API takes (see "Prepared keys" for which parse them once,
+and crypto-kmp's own rows with parsed keys), a fresh random value for each encapsulation and
 hedged signature, the 1 KiB `Inputs.message1k` for hashes and signatures, a 64-byte message with
 a 16-byte info and AAD for HPKE (HKDF-SHA256, AES-128-GCM). The tests
 (`:benchmark:jvmTest`, `:benchmark:jsNodeTest`, `cargo test` in `benchmark-native/`) check that
@@ -158,6 +159,7 @@ decapsulates what the others produce.
 
 ```bash
 ./gradlew :benchmark:jvmPqBenchmark :benchmark:jsPqBenchmark :benchmark:wasmJsPqBenchmark :benchmark:linuxX64PqBenchmark
+./gradlew :benchmark:jvmPqKmpBenchmark   # crypto-kmp's rows alone, *Prepared included (also js, wasmJs, linuxX64)
 (cd benchmark-native && cargo bench)   # libcrux, hpke-rs, RustCrypto, aws-lc-rs (its README)
 ```
 
@@ -205,6 +207,58 @@ SUN from JDK 24, and were backported to OpenJDK 21.0.13 and 17.0.21 (`ML_KEM_Imp
 `ML_DSA_Impls.java` appear at those tags; the Ubuntu 21.0.13 here has both), so on an older
 update the JCA column is empty. Bouncy Castle is 1.87 (MIT), the latest, whose HPKE has X-Wing.
 
+### JVM: ML-KEM and ML-DSA on OpenJDK's code
+
+The table above is crypto-kmp's own Kotlin code. From Java 21, crypto-kmp now hands ML-KEM-768
+encapsulation and decapsulation and ML-DSA-44 signing and verification (empty context) to
+OpenJDK's SunJCE and SUN, through `JcaMlKem768` and `JcaMlDsa44`, and X-Wing's ML-KEM half with
+them (AGENTS.md, "Prefer the platform's implementation"). The same `jvmPqBenchmark`, at 712d866
+(before) and on this branch (after), run on 2026-12-17 from 14:42 to 19:05 UTC on the same
+machine, one run at a time with the build lock held. The 1-minute load at the start and end of
+each run: JBR 25.0.4 before 1.47 and 1.24, after 1.40 and 1.18; OpenJDK 21.0.13 (Ubuntu) before
+1.41 and 1.24, after 1.36 and 1.21. Other work was running beside the JBR 25 runs, whose 99.9%
+intervals reach ±50%; the JDK 21 runs are within ±15%. Key generation and the Curve25519 rows are
+not on JCA and did not change.
+
+| Operation | JBR 25 before | JBR 25 after | JDK 21 before | JDK 21 after | JCA (JDK 21) |
+|---|---:|---:|---:|---:|---:|
+| ML-KEM-768 encapsulate | 71.7 | 37.0 (0.52×) | 60.0 | 33.9 (0.57×) | 28.9 |
+| ML-KEM-768 decapsulate | 102 | 50.3 (0.49×) | 77.7 | 46.7 (0.60×) | 38.3 |
+| ML-DSA-44 sign 1 KiB (hedged) | 474 | 237 (0.50×) | 338 | 201 (0.60×) | 215 |
+| ML-DSA-44 verify 1 KiB | 163 | 104 (0.64×) | 103 | 80.6 (0.78×) | 77.2 |
+| X-Wing public key from seed | 134 | 88.6 (0.66×) | 102 | 74.1 (0.73×) | — |
+| X-Wing encapsulate | 247 | 263 (1.1×) | 237 | 214 (0.90×) | — |
+| X-Wing decapsulate (32-byte seed key) | 301 | 312 (1.0×) | 276 | 245 (0.89×) | — |
+| HPKE X-Wing seal, 64 B | 319 | 271 (0.85×) | 242 | 211 (0.87×) | — |
+| HPKE X-Wing open, 64 B | 313 | 313 (1.0×) | 287 | 244 (0.85×) | — |
+
+The JBR 25 X-Wing rows are inside their noise, so the same operations were also timed
+interleaved in one JVM, each with the backends on and then off (`KotlinOnly`), nine rounds of
+3,000 calls, medians in µs, load 1.1-1.4 (scratch harness, not in the repo; ML-DSA signs
+deterministically, so every round does the same rejection-sampling work):
+
+| Operation | JBR 25 Kotlin | JBR 25 JCA | JDK 21 Kotlin | JDK 21 JCA |
+|---|---:|---:|---:|---:|
+| ML-KEM-768 encapsulate | 58.8 | 36.3 (0.62×) | 56.3 | 33.7 (0.60×) |
+| ML-KEM-768 decapsulate | 81.7 | 49.1 (0.60×) | 73.4 | 45.7 (0.62×) |
+| ML-DSA-44 sign 1 KiB (deterministic) | 189 | 119 (0.63×) | 162 | 113 (0.70×) |
+| ML-DSA-44 verify 1 KiB | 114 | 84.1 (0.74×) | 99.8 | 81.5 (0.82×) |
+| X-Wing public key from seed | 102 | 80.4 (0.79×) | 93.3 | 72.2 (0.77×) |
+| X-Wing encapsulate | 237 | 217 (0.92×) | 222 | 203 (0.91×) |
+| X-Wing decapsulate (32-byte seed key) | 295 | 248 (0.84×) | 263 | 235 (0.89×) |
+
+What is left between crypto-kmp and bare JCA (28.9 against 33.9 µs on encapsulation, 38.3 against
+46.7 on decapsulation) is the key import on every call: the byte API parses the RFC 9935 encoding
+each time. X-Wing gains less because its X25519 half and SHAKE256 expansion stay on Kotlin.
+
+**Java 17 keeps the Kotlin code.** OpenJDK 17.0.21 (Temurin 17.0.21.1+2) has the same ML-KEM and
+ML-DSA backport and gives the same bytes, but it is slower than the Kotlin code (JMH at 712d866,
+load 1.34 at the start and 1.15 at the end): encapsulation 73.3 µs against 63.7, decapsulation
+101 against 77.9, signing 517 against 412, verification 134 against 116. So the backends start
+at Java 21. Android and Apple were not measured (no device); on Android, Conscrypt has ML-DSA
+verification and X25519, which crypto-kmp now uses where they match, and ML-KEM only through a
+`KEM` API that `android.jar` 37 lacks.
+
 ### JavaScript and Wasm (Node.js)
 
 Here the baseline is crypto-kmp on Wasm, the web target to use. noble is @noble/post-quantum 0.8.0
@@ -234,6 +288,60 @@ ML-KEM and ML-DSA; Node 22 (OpenSSL 3.5 too, but no `ml-kem` key type) would lea
 | HPKE X-Wing open, 64 B | 481 | 565 (1.2×) | 34,865 (73×) | 34,707 (72×) | — | — | 4,118 (8.6×) |
 | HPKE DHKEM(X25519) seal, 64 B | 331 | 336 (1.0×) | 31,404 (95×) | 29,708 (90×) | — | — | 1,055 (3.2×) |
 | HPKE DHKEM(X25519) open, 64 B | 320 | 329 (1.0×) | 31,635 (99×) | 28,131 (88×) | — | — | 968 (3.0×) |
+
+### Kotlin/JS on 32-bit arithmetic
+
+Kotlin/JS now runs SHA-3 and SHAKE on `Keccak32`, 50 `Int` words in bit-interleaved form, and
+ML-DSA's Montgomery products and ML-KEM's compression on `Math.imul` pieces (`montgomeryMul32`,
+`mulHi32`); before, both ran on emulated `Long`s, which allocate on every operation. Every other
+target keeps the 64-bit code. Measured on 2026-12-17 from 17:48 to 17:57 UTC on the same machine
+as above, in a busier session (noble took 1.3-1.8× its time in the table above), with the
+crypto lane and the build lock held: crypto-kmp at 712d866, then this change with every library
+in the same run, the 1-minute load at most 1.8. Same settings as above (3 warm-up, 5 one-second
+iterations, Node.js 24.16.0); the 99.9% intervals were within 15% for crypto-kmp and 21% for
+the others. In parentheses, the time over crypto-kmp JS after this change, so below 1× is faster
+than it.
+
+| Operation | crypto-kmp JS 712d866 | crypto-kmp JS 32-bit | Speed-up | noble | node:crypto | hpke-js |
+|---|---:|---:|---:|---:|---:|---:|
+| SHA3-256, 1 KiB | 259 | 22.1 | 12× | 42.2 (1.9×) | 6.5 (0.29×) | — |
+| SHA3-512, 1 KiB | 460 | 29.2 | 16× | 90.4 (3.1×) | 8.1 (0.28×) | — |
+| SHAKE128, 1 KiB to 32 B | 267 | 14.1 | 19× | 45.6 (3.2×) | 5.4 (0.38×) | — |
+| SHAKE256, 1 KiB to 64 B | 385 | 18.8 | 20× | 47.2 (2.5×) | 5.6 (0.30×) | — |
+| ML-KEM-768 key pair from seed | 2,265 | 287 | 7.9× | 119 (0.41×) | 57.7 (0.20×) | — |
+| ML-KEM-768 encapsulate | 2,547 | 352 | 7.2× | 155 (0.44×) | 35.7 (0.10×) | — |
+| ML-KEM-768 decapsulate | 3,079 | 365 | 8.4× | 196 (0.54×) | 42.5 (0.12×) | — |
+| ML-DSA-44 key pair from seed | 16,847 | 554 | 30× | 310 (0.56×) | 146 (0.26×) | — |
+| ML-DSA-44 sign 1 KiB (hedged) | 110,932 | 1,848 | 60× | 985 (0.53×) | 643 (0.35×) | — |
+| ML-DSA-44 verify 1 KiB | 23,023 | 563 | 41× | 303 (0.54×) | 150 (0.27×) | — |
+| X-Wing public key from seed | 12,161 | 10,517 | 1.2× | 705 (0.07×) | — | — |
+| X-Wing encapsulate | 43,605 | 45,958 | 0.95× | 3,353 (0.07×) | — | — |
+| X-Wing decapsulate (32-byte seed key) | 41,057 | 43,081 | 0.95× | 3,285 (0.08×) | — | — |
+| HPKE X-Wing DeriveKeyPair | 11,383 | 9,976 | 1.1× | — | — | 1,742 (0.17×) |
+| HPKE X-Wing seal, 64 B | 40,439 | 42,041 | 0.96× | — | — | 4,371 (0.10×) |
+| HPKE X-Wing open, 64 B | 42,717 | 45,976 | 0.93× | — | — | 5,009 (0.11×) |
+| HPKE DHKEM(X25519) seal, 64 B | 43,121 | 55,345 | 0.78× | — | — | 1,223 (0.02×) |
+| HPKE DHKEM(X25519) open, 64 B | 40,796 | 51,936 | 0.79× | — | — | 1,257 (0.02×) |
+
+An earlier back-to-back pair (15:49 to 15:55 UTC, the same JavaScript arithmetic) gave 16-23× on
+SHA-3, 7-10× on ML-KEM and 32-72× on ML-DSA. X-Wing and HPKE spend their time in X25519, whose
+Curve25519 field still runs on emulated `Long`s; the DHKEM(X25519) rows run no code this change
+touched, and across the two pairs they moved between 0.78× and 1.06×, which is the run-to-run
+spread of these Long-heavy rows. In a development build, one Keccak-f[1600] took
+1.3 µs bit-interleaved, 1.9 µs on plain high and low halves and 28 µs on `Long` lanes (Node.js 24,
+three runs, the 1-minute load 3.3-3.5 left over from a build, so indicative only).
+
+The other targets keep `Keccak64`, and `montgomeryMul` and `mulHi` as the reference's 64-bit
+expressions, so their arithmetic is the one they had; their only other change is an `Int`
+accumulator in ML-DSA's bit packers. Their `pq` runs before and after (two pairs on the JVM and
+linuxX64, three on Wasm, one of them in reverse order) stayed within the run-to-run spread of
+this session, where unchanged rows (X25519, and SHA-3 on the JVM and Linux) moved by up to 1.6×
+between runs. ML-DSA key generation and signing on Wasm came out 0.68-0.91× of before in all
+three pairs (verification 0.90-1.12×), which that spread does not let us call a gain. Kotlin/Wasm with `Keccak32` instead was 1.6-2× slower on SHA-3, so
+Wasm keeps `Keccak64`. An ML-DSA NTT timed old against new in one process, with the Montgomery
+product as `mulHi(a, b) - mulHi(t, q)` on every target: 0.98× of the old time on the JVM, 0.95× on
+linuxX64 (a debug test binary), 1.07× on Wasm and 0.017× (58× faster) on JS (development builds on the web);
+hence the reference's form off JS.
 
 ### Linux native (linuxX64)
 
@@ -267,6 +375,197 @@ OpenSSL is not here: Ubuntu 24.04's is 3.0.13, which has SHA-3 but no ML-KEM, ML
 | HPKE DHKEM(X25519) seal, 64 B | 178 | 175 (0.99×) | — | — | — | 61.3 (0.34×) | 85.1 (0.48×) |
 | HPKE DHKEM(X25519) open, 64 B | 170 | 174 (1.0×) | — | — | — | 53.8 (0.32×) | 81.6 (0.48×) |
 
+### Prepared keys
+
+The crypto-kmp rows above take keys as bytes, which it parses on every call. ML-KEM decodes
+t-hat, runs FIPS 203's key checks, hashes ek and expands the matrix A (nine SHAKE128 streams).
+ML-DSA decodes the key, moves s1, s2 and t0 (or t1) to the NTT domain and expands A (16
+polynomials). X-Wing also expands its 32-byte private seed: SHAKE256, ML-KEM key generation and
+an X25519 public key. A prepared key does that work once: `MlKem768.EncapsulationKey` /
+`DecapsulationKey`, `MlDsa44.PublicKey` / `PrivateKey`, `XWing.PublicKey` / `PrivateKey`, and
+the `Hpke` overloads that take the X-Wing keys (README, "Usage"). The `*Prepared` rows of
+`CryptoKmp` use them; `pqKmp` runs crypto-kmp's rows alone.
+
+How the other libraries above take their keys:
+
+- **Parsed once:** Bouncy Castle and JCA (key objects; Bouncy Castle's X-Wing private key holds
+  its expanded keys), node:crypto (`KeyObject`s), hpke-js (keys deserialized once), RustCrypto
+  (parsed keys; its ML-KEM encapsulation key holds t-hat and A) and aws-lc-rs (key objects made
+  from the bytes once). Compare these with crypto-kmp's prepared rows.
+- **Bytes on every call:** noble, libcrux (typed byte arrays) and hpke-rs. Compare these with
+  crypto-kmp's byte rows.
+- **X-Wing seed on every decapsulation:** libcrux and RustCrypto expand it on every call.
+
+On the JVM (from Java 21) the platform backends ("JVM: ML-KEM and ML-DSA on OpenJDK's code")
+decide which code runs each row:
+
+- **Byte rows:** ML-KEM, ML-DSA and X-Wing's ML-KEM half run on JCA, which imports the key on
+  every call.
+- **Prepared ML-KEM, ML-DSA signing and X-Wing's ML-KEM half:** they run on JCA with the
+  provider's key object, made on the first call and kept in the key.
+- **Prepared ML-DSA verification:** it runs on the Kotlin code. OpenJDK expands A on every
+  verification, so the Kotlin code, which keeps A, takes half the time.
+- **X25519, SHAKE256 and the HPKE key schedule:** Kotlin everywhere.
+
+Measured on 2026-12-17, with the prepared keys, the JavaScript work and the JCA work merged:
+the JVM at fcac99d, the other targets at 4e8e9cc (fcac99d changed only the JVM's prepared
+verification). Same 4-vCPU Xeon as above. `pqKmp` (`jvmPqKmpBenchmark` and its JS, Wasm and
+linuxX64 twins) ran with the crypto lane and the build lock held and the same JMH settings. Runs: JVM
+(JBR 25.0.4) two runs from 20:24 to 20:32 UTC; Kotlin/JS (32-bit arithmetic, Node.js 24.16.0)
+two runs, 19:45 and 20:02; Wasm and linuxX64 one run each, 19:49 and 19:54. The 1-minute load
+was 0.86-1.35 at each start and at most 1.77. Any run that passed 2 was discarded and repeated,
+and the medians are given. This session ran 1.15-1.3× slower than the 00:53 one above (712d866
+against 931d665), so compare within this table, not with the tables above. In parentheses, the
+prepared time over the byte time.
+
+| Operation | JVM bytes | JVM prepared | Wasm bytes | Wasm prepared | JS bytes | JS prepared | linuxX64 bytes | linuxX64 prepared |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| ML-KEM-768 encapsulate | 34.6 | 30.8 (0.89×) | 114 | 74.8 (0.66×) | 220 | 102 (0.46×) | 68.0 | 41.6 (0.61×) |
+| ML-KEM-768 decapsulate | 46.8 | 38.8 (0.83×) | 143 | 103 (0.72×) | 273 | 139 (0.51×) | 87.9 | 58.8 (0.67×) |
+| ML-DSA-44 sign 1 KiB (hedged) | 208 | 202 (0.97×) | 700 | 570 (0.81×) | 1,343 | 1,008 (0.75×) | 440 | 345 (0.78×) |
+| ML-DSA-44 verify 1 KiB | 80.7 | 41.3 (0.51×) | 183 | 74.4 (0.41×) | 412 | 145 (0.35×) | 118 | 50.1 (0.42×) |
+| X-Wing encapsulate | 236 | 222 (0.94×) | 419 | 400 (0.95×) | 38,575 | 40,100 (1.0×) | 247 | 218 (0.88×) |
+| X-Wing decapsulate (32-byte seed key) | 256 | 184 (0.72×) | 492 | 331 (0.67×) | 40,245 | 30,012 (0.75×) | 296 | 184 (0.62×) |
+| HPKE X-Wing seal, 64 B | 221 | 222 (1.0×) | 483 | 435 (0.90×) | 38,629 | 37,369 (0.97×) | 291 | 260 (0.89×) |
+| HPKE X-Wing open, 64 B | 258 | 173 (0.67×) | 547 | 365 (0.67×) | 38,422 | 28,253 (0.74×) | 331 | 211 (0.64×) |
+
+On the Kotlin code alone, the JVM path that Java 17 runs, the prepared keys before the merge
+were compared with 712d866. Two runs each, 16:36 to 18:44 UTC, the load at most 1.73:
+
+| Operation | 712d866, bytes | prepared-keys branch, bytes | prepared-keys branch, prepared |
+|---|---:|---:|---:|
+| ML-KEM-768 encapsulate | 70.9 | 64.3 (0.91×) | 36.0 (0.51×, 0.56× of bytes) |
+| ML-KEM-768 decapsulate | 80.0 | 93.4 (1.2×) | 59.8 (0.75×, 0.64× of bytes) |
+| ML-DSA-44 sign 1 KiB (hedged) | 393 | 437 (1.1×) | 297 (0.76×, 0.68× of bytes) |
+| ML-DSA-44 verify 1 KiB | 120 | 122 (1.0×) | 45.0 (0.37×, 0.37× of bytes) |
+| X-Wing encapsulate | 253 | 259 (1.0×) | 233 (0.92×, 0.90× of bytes) |
+| X-Wing decapsulate (32-byte seed key) | 299 | 296 (0.99×) | 183 (0.61×, 0.62× of bytes) |
+| HPKE X-Wing seal, 64 B | 311 | 274 (0.88×) | 240 (0.77×, 0.88× of bytes) |
+| HPKE X-Wing open, 64 B | 323 | 354 (1.1×) | 223 (0.69×, 0.63× of bytes) |
+
+On the Kotlin code the byte rows parse into the same types and run the same code, so they cost
+what they did. ML-KEM decapsulation's 1.2× under JMH was 1.0× when the two builds were timed
+interleaved in one JVM (eight rounds, medians 84 µs each), so it is a JIT difference between
+forks. On Wasm and linuxX64, before the merge, the byte rows came out at 0.72-0.98× of 712d866.
+
+Timed interleaved in one JVM, on the merged code before fcac99d, prepared keys on JCA against
+the same keys on the Kotlin code. A scratch harness, not in the repo; medians in µs of seven
+rounds (nine for signing and the OpenJDK 21 verification row), 20:05 to 20:37 UTC, the load at
+most 1.2:
+
+| Operation | JBR 25 JCA | JBR 25 Kotlin | OpenJDK 21 JCA | OpenJDK 21 Kotlin |
+|---|---:|---:|---:|---:|
+| ML-KEM-768 encapsulate | 31.2 | 35.1 | 29.1 | 35.0 |
+| ML-KEM-768 decapsulate | 40.4 | 53.3 | 39.1 | 49.7 |
+| ML-DSA-44 sign 1 KiB (hedged) | 195 | 270 | 205 | 272 |
+| ML-DSA-44 sign 1 KiB (deterministic) | 106 | 85.8 | 112 | 85.9 |
+| ML-DSA-44 verify 1 KiB | 76.3 | 43.3 | 78.6 | 37.2 |
+
+The Kotlin code wins deterministic signing of this message but loses hedged signing, the default.
+That points to cheaper rejection rounds on JCA, which this message needs few of. So signing stays
+on JCA and only verification of a parsed key moved to the Kotlin code.
+
+### Platform keys after the audit of #26
+
+The audit's fixes (destroying the imported JCA keys, one key per slot, the cached
+`KEM.Decapsulator`, lazily parsed ML-DSA keys, Conscrypt's raw X25519 keys, startup checks
+against stored answers) were timed against caae51a in one JVM, the two builds loaded side by
+side and interleaved: medians of nine rounds, in µs. A scratch harness, not in the repo; run on
+2026-12-17 from 22:51 to 22:57 UTC with the crypto lane held, the 1-minute load 1.1-1.3 at every
+start and end. Only the rows that moved are shown: encapsulation, signing and verification with
+a valid signature stayed within 0.98-1.03×.
+
+| Operation | JBR 25 before | JBR 25 after | OpenJDK 21 before | OpenJDK 21 after |
+|---|---:|---:|---:|---:|
+| ML-KEM-768 decapsulate, bytes (JCA) | 44.9 | 41.5 (0.93×) | 44.7 | 41.0 (0.92×) |
+| ML-KEM-768 decapsulate, prepared (JCA) | 38.4 | 34.1 (0.89×) | 37.2 | 34.6 (0.93×) |
+
+| Operation | JBR 25 before | JBR 25 after | Temurin 17 before | Temurin 17 after |
+|---|---:|---:|---:|---:|
+| ML-DSA-44 verify, bytes, signature of the wrong size | 64.6 | 0.05 | 65.2 | 0.05 |
+| ML-DSA-44 verify, bytes, malformed hints | 74.4 | 30.8 (0.41×) | 67.6 | 19.6 (0.29×) |
+| `MlDsa44.PublicKey.fromBytes` | 64.1 | 0.32 | 66.6 | 0.33 |
+| `MlDsa44.PrivateKey.fromBytes` | 85.0 | 3.35 | 81.0 | 3.58 |
+
+The ML-DSA key parses are cheap now because the work moved to the first Kotlin call on the
+key; a key the platform serves never does it, and a signature rejected before the matrix is
+needed (bad hints) no longer pays for expanding A. With Conscrypt 2.10.0 (the OpenJDK uber jar)
+registered on JBR 25, X25519 takes raw keys and X-Wing keeps a parsed X25519 key:
+
+| Operation | Before | After |
+|---|---:|---:|
+| X25519 (Conscrypt selected) | 49.2 | 35.4 (0.72×) |
+| X-Wing decapsulate, prepared (Conscrypt X25519) | 92.3 | 71.2 (0.77×) |
+| ML-DSA-44 verify, prepared (was Conscrypt, now Kotlin off Android) | 46.9 | 34.6 (0.74×) |
+
+The first use of each primitive in a fresh JVM checks its provider. Median of five JVMs, in ms,
+Conscrypt registered (ML-KEM on Java 17 finds no backend, so its time is the provider scan):
+
+| First use | JBR 25 before | JBR 25 after | OpenJDK 21 before | OpenJDK 21 after | Temurin 17 before | Temurin 17 after |
+|---|---:|---:|---:|---:|---:|---:|
+| ML-KEM-768 | 91.9 | 76.9 | 103 | 89.5 | 35.6 | 36.4 |
+| ML-DSA-44 | 40.1 | 25.3 | 35.8 | 22.0 | 31.7 | 8.6 |
+| X25519 | 16.9 | 5.9 | 17.2 | 6.1 | 17.3 | 6.8 |
+
+Android and Apple were not measured.
+
+### Kotlin/JS: fewer allocations and a float64 Montgomery product
+
+On Node.js an `IntArray` or `ByteArray` over 64 bytes keeps its backing store outside V8's heap
+and costs 1-2 µs to allocate in a loop of them (64 bytes and under: about 0.05 µs). `Keccak32`
+kept its state in one `IntArray(50)`, so every new sponge paid for it, and an ML-KEM
+encapsulation made twelve polynomials, seven sponges and seven PRF and XOF buffers. Now
+`Keccak32` keeps its state in four arrays of at most 16 words, ML-KEM allocates its polynomials
+and buffers once per operation, ML-DSA shares one sponge and buffer across ExpandA, ExpandS
+and ExpandMask, and on Kotlin/JS ML-DSA's `montgomeryMul` is two `Math.imul`s and six float64
+operations (exact for every `Int` pair, the proof in its KDoc) instead of eight `Math.imul`s.
+Production benchmark builds, timed with the crypto lane held on 2026-12-18 from 00:37 to 00:53
+UTC, caae51a and this change interleaved, two rounds of 3 warm-up and 5 one-second iterations
+each (Node.js 24.16.0), the 1-minute load 1.01-1.09; medians in µs, noble and node:crypto from
+the same session:
+
+| Operation | crypto-kmp JS caae51a | crypto-kmp JS now | Now / before | noble | node:crypto |
+|---|---:|---:|---:|---:|---:|
+| SHA3-256, 1 KiB | 14.1 | 13.5 | 0.96× | 35.8 | 4.70 |
+| SHA3-512, 1 KiB | 23.1 | 22.8 | 0.98× | 65.8 | 7.29 |
+| SHAKE128, 1 KiB to 32 B | 12.5 | 12.2 | 0.97× | 33.4 | 4.47 |
+| SHAKE256, 1 KiB to 64 B | 14.5 | 13.6 | 0.94× | 36.2 | 4.76 |
+| ML-KEM-768 key pair from seed | 206 | 161 | 0.78× | 95.4 | 46.5 |
+| ML-KEM-768 encapsulate | 206 | 167 | 0.81× | 109 | 29.5 |
+| ML-KEM-768 decapsulate | 243 | 202 | 0.83× | 135 | 38.7 |
+| ML-KEM-768 encapsulate, prepared | 97.0 | 78.8 | 0.81× | — | — |
+| ML-KEM-768 decapsulate, prepared | 132 | 113 | 0.86× | — | — |
+| ML-DSA-44 key pair from seed | 395 | 326 | 0.83× | 195 | 126 |
+| ML-DSA-44 sign 1 KiB (hedged) | 1,273 | 983 | 0.77× | 612 | 590 |
+| ML-DSA-44 verify 1 KiB | 391 | 319 | 0.82× | 213 | 122 |
+| ML-DSA-44 sign, prepared | 1,008 | 713 | 0.71× | — | — |
+| ML-DSA-44 verify, prepared | 149 | 104 | 0.70× | — | — |
+| X-Wing encapsulate | 35,945 | 33,938 | 0.94× | 2,137 | — |
+| X-Wing decapsulate (32-byte seed key) | 35,228 | 35,543 | 1.01× | 1,886 | — |
+
+The SHA-3 rows moved within this session's spread (a one-hash benchmark makes one sponge, and
+other runs put them at 0.90-1.13×); X-Wing and HPKE (all within 0.91-1.01×) stay X25519's.
+Where the gain came from, in an earlier run of the same session with a first version of the
+ML-KEM changes (3 rounds, the 1-minute load 1.0-2.3): `Keccak32` alone took ML-KEM to
+0.88-0.94× and left ML-DSA at 0.94-1.06×; the buffer changes took ML-KEM the rest of the way and
+left ML-DSA within that run's spread; the float64 Montgomery product took ML-DSA from there to
+0.72-0.88× (signing 0.73×). In a CPU profile of an
+encapsulation with a prepared key, `crypto.getRandomValues` (`randomFillSync`) was 8.8% of the
+time, about 6.6 µs for 32 bytes.
+
+The other targets: Kotlin/Wasm (interleaved, 3 rounds of 5 half-second iterations, the 1-minute
+load 0.92-1.3) came out at 0.85-0.97× on ML-KEM and 0.87-1.12× on ML-DSA (verification 1.12× and
+1.02× in two runs, key generation 0.95× and 0.92×); linuxX64 (two interleaved Gradle `pqKmp`
+runs per build, load 1.03-1.17) at 0.84-1.06×, where the unchanged SHA-3 rows moved 0.87-0.98×.
+On the JVM (both jars in one process, seven or nine rounds, load 0.87-1.04) Temurin 17.0.21, which runs
+the Kotlin code, gave 0.97-0.99× on every ML-KEM and ML-DSA row and 1.01× on the unchanged
+`sha3256`; JBR 25 and OpenJDK 21, where JCA serves most rows, moved 0.84-1.12× across three
+runs, but for one 1.36× on ML-DSA key generation (1.00× and 1.07× in the others). None of that
+is a change beyond the spread. A first version that called ML-KEM's base multiply-add from
+decapsulation as well as from `vecBaseMulAcc` was 10-30% slower on Wasm: Binaryen no longer
+inlined it into `vecBaseMulAcc`, and the profile showed its array reads as calls. Decapsulation
+goes through `vecBaseMulAcc` again.
+
 ### Android and Apple: not measured
 
 There is no device here, and Microbenchmark refuses an emulator. `:benchmark-android` has every
@@ -287,20 +586,36 @@ and the platform provider; it compiles. What the platform offers, from Conscrypt
 
 ### What the post-quantum numbers say
 
-- **JVM: SHA-3 level with Bouncy Castle and within 1.25× of JCA; ML-KEM 1.1-1.3× behind Bouncy
-  Castle and 1.6-2.2× behind JCA; ML-DSA 1.1× behind Bouncy Castle and 1.2-2× behind JCA**
-  (signing is the widest). The audit's fixes took ML-DSA from 1.6-1.8× to within 1.1× of Bouncy
-  Castle.
-  X-Wing decapsulation (1.8×) and HPKE open (1.6-1.7×) trail Bouncy Castle most: it keeps the
-  expanded X-Wing key, and its X25519 is faster, as the Curve25519 rows above show.
+- **JVM: SHA-3 level with Bouncy Castle and within 1.25× of JCA. ML-KEM and ML-DSA now run on
+  OpenJDK's code from Java 21: 1.6-2× faster than the Kotlin code on ML-KEM, 1.4-1.7× on ML-DSA
+  signing and 1.2-1.5× on verification, within 1.25× of bare JCA and ahead of Bouncy Castle.**
+  The Kotlin code, which Java 17 and the other targets run, is 1.1-1.3× behind Bouncy Castle on
+  ML-KEM and 1.1× on ML-DSA; the audit's fixes took ML-DSA from 1.6-1.8× to within 1.1× of it.
+  OpenJDK's 17.0.21 backport is slower than the Kotlin code, so it is not used.
+  X-Wing decapsulation and HPKE X-Wing open trail Bouncy Castle most (1.35× with the backends on
+  JDK 21, 1.6-1.8× on the Kotlin code): it keeps the expanded X-Wing key, and its X25519 is
+  faster, as the Curve25519 rows above show.
 - **Wasm is the fast web target: 6-8× faster than noble on SHA-3, level with it on ML-KEM and
   ML-DSA (0.85-1.15×), 2.7-5× faster on X-Wing and 3-9× faster than hpke-js on HPKE.**
   node:crypto (OpenSSL in C, servers only) is 1.1-1.2× ahead on SHA-3, 1.9-3.7× on ML-KEM and
   1.25-1.55× on ML-DSA.
-- **Kotlin/JS is 10-130× slower than noble** (ML-DSA signing 73 ms against 0.55 ms), for the
-  reason the other primitives are: Keccak runs on a `LongArray`, and ML-DSA's Montgomery
-  reduction on `Long` products, and Kotlin/JS emulates 64-bit integers.
+- **Kotlin/JS, on 32-bit arithmetic and fewer allocations now: 2.6-2.9× faster than noble on
+  SHA-3, 1.5-1.7× behind it on ML-KEM and on ML-DSA** ("Kotlin/JS: fewer allocations and a
+  float64 Montgomery product"; it was 1.9-2.4× and 1.8-1.9× behind before that, in another
+  session, "Kotlin/JS on 32-bit arithmetic"). It was 10-130×
+  behind, with Keccak on a `LongArray` and ML-DSA's Montgomery reduction on `Long` products,
+  which Kotlin/JS emulates: 12-23× faster on SHA-3, 7-10× on ML-KEM and 30-72× on ML-DSA. X-Wing
+  and HPKE stay 6-45× behind noble and hpke-js, held back by X25519 on emulated `Long`s (the
+  Curve25519 item under "Where to improve"). node:crypto, on Node only, is 2.7-3.1× ahead on
+  SHA-3, 3.5-5.7× on ML-KEM and 1.7-2.6× on ML-DSA; Kotlin/Wasm stays 1.3-1.8× faster than
+  Kotlin/JS on ML-KEM and ML-DSA (from the two sections' runs) and is still the web target to use.
 - **Linux native: 1.4-1.7× behind RustCrypto on SHA-3, 2-3.5× behind libcrux and 3.3-4.8× behind
   AWS-LC on ML-KEM and ML-DSA, 1.6-3.3× behind hpke-rs on HPKE.** Those use AVX2 or assembly, or
   cache the expanded matrix (RustCrypto's ML-KEM, 8-11× ahead on encapsulate and decapsulate);
-  crypto-kmp parses each key on every call and has no SIMD.
+  crypto-kmp's byte rows parse each key on every call, and it has no SIMD.
+- **Prepared keys take 0.46-0.72× of the byte call's time on ML-KEM off the JVM (0.83-0.89× on
+  JCA, which parses less), 0.35-0.51× on ML-DSA verification, 0.75-0.97× on signing, and
+  0.62-0.75× on X-Wing decapsulation and HPKE X-Wing open** ("Prepared keys", ratios within one
+  run). X-Wing encapsulation and HPKE seal gain least (0.88-1.0×): X25519 is most of their
+  time. Those ratios applied to the 00:53 tables above would only be estimates, since this
+  session ran slower.

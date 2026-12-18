@@ -202,11 +202,17 @@ public final class com/vitorpamplona/crypto/hpke/Hpke {
 	public final fun getAead ()Lcom/vitorpamplona/crypto/hpke/HpkeAead;
 	public final fun getKdf ()Lcom/vitorpamplona/crypto/hpke/HpkeKdf;
 	public final fun getKem ()Lcom/vitorpamplona/crypto/hpke/HpkeKem;
+	public final fun open ([BLcom/vitorpamplona/crypto/xwing/XWing$PrivateKey;[B[B[B)[B
 	public final fun open ([B[B[B[B[B)[B
+	public final fun openOrNull ([BLcom/vitorpamplona/crypto/xwing/XWing$PrivateKey;[B[B[B)[B
 	public final fun openOrNull ([B[B[B[B[B)[B
 	public final fun publicKey ([B)[B
+	public final fun seal (Lcom/vitorpamplona/crypto/xwing/XWing$PublicKey;[B[B[B)Lcom/vitorpamplona/crypto/hpke/HpkeSealed;
 	public final fun seal ([B[B[B[B)Lcom/vitorpamplona/crypto/hpke/HpkeSealed;
+	public final fun setupReceiver ([BLcom/vitorpamplona/crypto/xwing/XWing$PrivateKey;[B)Lcom/vitorpamplona/crypto/hpke/HpkeContext;
 	public final fun setupReceiver ([B[B[B)Lcom/vitorpamplona/crypto/hpke/HpkeContext;
+	public final fun setupSender (Lcom/vitorpamplona/crypto/xwing/XWing$PublicKey;[B)Lkotlin/Pair;
+	public final fun setupSender (Lcom/vitorpamplona/crypto/xwing/XWing$PublicKey;[B[B)Lkotlin/Pair;
 	public final fun setupSender ([B[B)Lkotlin/Pair;
 	public final fun setupSender ([B[B[B)Lkotlin/Pair;
 }
@@ -293,10 +299,38 @@ public final class com/vitorpamplona/crypto/mldsa/MlDsa44 {
 	public static final field SIGNATURE_SIZE I
 	public final fun generateKeyPair ()Lcom/vitorpamplona/crypto/mldsa/MlDsaKeyPair;
 	public final fun keyPairFromSeed ([B)Lcom/vitorpamplona/crypto/mldsa/MlDsaKeyPair;
+	public final fun sign (Lcom/vitorpamplona/crypto/mldsa/MlDsa44$PrivateKey;[B[BZ)[B
 	public final fun sign ([B[B[BZ)[B
+	public static synthetic fun sign$default (Lcom/vitorpamplona/crypto/mldsa/MlDsa44;Lcom/vitorpamplona/crypto/mldsa/MlDsa44$PrivateKey;[B[BZILjava/lang/Object;)[B
 	public static synthetic fun sign$default (Lcom/vitorpamplona/crypto/mldsa/MlDsa44;[B[B[BZILjava/lang/Object;)[B
+	public final fun verify (Lcom/vitorpamplona/crypto/mldsa/MlDsa44$PublicKey;[B[B[B)Z
 	public final fun verify ([B[B[B[B)Z
+	public static synthetic fun verify$default (Lcom/vitorpamplona/crypto/mldsa/MlDsa44;Lcom/vitorpamplona/crypto/mldsa/MlDsa44$PublicKey;[B[B[BILjava/lang/Object;)Z
 	public static synthetic fun verify$default (Lcom/vitorpamplona/crypto/mldsa/MlDsa44;[B[B[B[BILjava/lang/Object;)Z
+}
+
+public final class com/vitorpamplona/crypto/mldsa/MlDsa44$PrivateKey : java/lang/AutoCloseable {
+	public static final field Companion Lcom/vitorpamplona/crypto/mldsa/MlDsa44$PrivateKey$Companion;
+	public fun close ()V
+	public final fun toByteArray ()[B
+	public fun toString ()Ljava/lang/String;
+	public final fun wipe ()V
+}
+
+public final class com/vitorpamplona/crypto/mldsa/MlDsa44$PrivateKey$Companion {
+	public final fun fromBytes ([B)Lcom/vitorpamplona/crypto/mldsa/MlDsa44$PrivateKey;
+}
+
+public final class com/vitorpamplona/crypto/mldsa/MlDsa44$PublicKey {
+	public static final field Companion Lcom/vitorpamplona/crypto/mldsa/MlDsa44$PublicKey$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public final fun toByteArray ()[B
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/vitorpamplona/crypto/mldsa/MlDsa44$PublicKey$Companion {
+	public final fun fromBytes ([B)Lcom/vitorpamplona/crypto/mldsa/MlDsa44$PublicKey;
 }
 
 public final class com/vitorpamplona/crypto/mldsa/MlDsaKeyPair {
@@ -315,13 +349,44 @@ public final class com/vitorpamplona/crypto/mlkem/MlKem768 {
 	public static final field INSTANCE Lcom/vitorpamplona/crypto/mlkem/MlKem768;
 	public static final field SEED_SIZE I
 	public static final field SHARED_SECRET_SIZE I
+	public final fun decapsulate (Lcom/vitorpamplona/crypto/mlkem/MlKem768$DecapsulationKey;[B)[B
 	public final fun decapsulate ([B[B)[B
+	public final fun decapsulationKeyFromSeed ([B)Lcom/vitorpamplona/crypto/mlkem/MlKem768$DecapsulationKey;
+	public final fun encapsulate (Lcom/vitorpamplona/crypto/mlkem/MlKem768$EncapsulationKey;)Lcom/vitorpamplona/crypto/mlkem/MlKemEncapsulation;
+	public final fun encapsulate (Lcom/vitorpamplona/crypto/mlkem/MlKem768$EncapsulationKey;[B)Lcom/vitorpamplona/crypto/mlkem/MlKemEncapsulation;
 	public final fun encapsulate ([B)Lcom/vitorpamplona/crypto/mlkem/MlKemEncapsulation;
 	public final fun encapsulate ([B[B)Lcom/vitorpamplona/crypto/mlkem/MlKemEncapsulation;
 	public final fun generateKeyPair ()Lcom/vitorpamplona/crypto/mlkem/MlKemKeyPair;
 	public final fun isValidDecapsulationKey ([B)Z
 	public final fun isValidEncapsulationKey ([B)Z
 	public final fun keyPairFromSeed ([B)Lcom/vitorpamplona/crypto/mlkem/MlKemKeyPair;
+}
+
+public final class com/vitorpamplona/crypto/mlkem/MlKem768$DecapsulationKey : java/lang/AutoCloseable {
+	public static final field Companion Lcom/vitorpamplona/crypto/mlkem/MlKem768$DecapsulationKey$Companion;
+	public fun close ()V
+	public final fun getEncapsulationKey ()Lcom/vitorpamplona/crypto/mlkem/MlKem768$EncapsulationKey;
+	public final fun toByteArray ()[B
+	public fun toString ()Ljava/lang/String;
+	public final fun wipe ()V
+}
+
+public final class com/vitorpamplona/crypto/mlkem/MlKem768$DecapsulationKey$Companion {
+	public final fun fromBytes ([B)Lcom/vitorpamplona/crypto/mlkem/MlKem768$DecapsulationKey;
+}
+
+public final class com/vitorpamplona/crypto/mlkem/MlKem768$EncapsulationKey {
+	public static final field Companion Lcom/vitorpamplona/crypto/mlkem/MlKem768$EncapsulationKey$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun hash ()[B
+	public fun hashCode ()I
+	public final fun isValid ()Z
+	public final fun toByteArray ()[B
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/vitorpamplona/crypto/mlkem/MlKem768$EncapsulationKey$Companion {
+	public final fun fromBytes ([B)Lcom/vitorpamplona/crypto/mlkem/MlKem768$EncapsulationKey;
 }
 
 public final class com/vitorpamplona/crypto/mlkem/MlKemEncapsulation {
@@ -446,12 +511,40 @@ public final class com/vitorpamplona/crypto/xwing/XWing {
 	public static final field PRIVATE_KEY_SIZE I
 	public static final field PUBLIC_KEY_SIZE I
 	public static final field SHARED_SECRET_SIZE I
+	public final fun decapsulate (Lcom/vitorpamplona/crypto/xwing/XWing$PrivateKey;[B)[B
 	public final fun decapsulate ([B[B)[B
+	public final fun encapsulate (Lcom/vitorpamplona/crypto/xwing/XWing$PublicKey;)Lcom/vitorpamplona/crypto/xwing/XWingEncapsulation;
+	public final fun encapsulate (Lcom/vitorpamplona/crypto/xwing/XWing$PublicKey;[B)Lcom/vitorpamplona/crypto/xwing/XWingEncapsulation;
 	public final fun encapsulate ([B)Lcom/vitorpamplona/crypto/xwing/XWingEncapsulation;
 	public final fun encapsulate ([B[B)Lcom/vitorpamplona/crypto/xwing/XWingEncapsulation;
 	public final fun generateKeyPair ()Lcom/vitorpamplona/crypto/xwing/XWingKeyPair;
 	public final fun isValidPublicKey ([B)Z
 	public final fun publicKey ([B)[B
+}
+
+public final class com/vitorpamplona/crypto/xwing/XWing$PrivateKey : java/lang/AutoCloseable {
+	public static final field Companion Lcom/vitorpamplona/crypto/xwing/XWing$PrivateKey$Companion;
+	public fun close ()V
+	public final fun getPublicKey ()Lcom/vitorpamplona/crypto/xwing/XWing$PublicKey;
+	public final fun toByteArray ()[B
+	public fun toString ()Ljava/lang/String;
+	public final fun wipe ()V
+}
+
+public final class com/vitorpamplona/crypto/xwing/XWing$PrivateKey$Companion {
+	public final fun fromBytes ([B)Lcom/vitorpamplona/crypto/xwing/XWing$PrivateKey;
+}
+
+public final class com/vitorpamplona/crypto/xwing/XWing$PublicKey {
+	public static final field Companion Lcom/vitorpamplona/crypto/xwing/XWing$PublicKey$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public final fun toByteArray ()[B
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/vitorpamplona/crypto/xwing/XWing$PublicKey$Companion {
+	public final fun fromBytes ([B)Lcom/vitorpamplona/crypto/xwing/XWing$PublicKey;
 }
 
 public final class com/vitorpamplona/crypto/xwing/XWingEncapsulation {

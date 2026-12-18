@@ -106,6 +106,17 @@ benchmark {
             include(POST_QUANTUM)
         }
 
+        // crypto-kmp's own post-quantum rows alone (CryptoKmp), for before/after runs of a change.
+        register("pqKmp") {
+            mode = "avgt"
+            outputTimeUnit = "us"
+            warmups = 3
+            iterations = 5
+            iterationTime = 1
+            iterationTimeUnit = "s"
+            include("\\.CryptoKmp$POST_QUANTUM")
+        }
+
         register("pqSmoke") {
             mode = "avgt"
             outputTimeUnit = "us"

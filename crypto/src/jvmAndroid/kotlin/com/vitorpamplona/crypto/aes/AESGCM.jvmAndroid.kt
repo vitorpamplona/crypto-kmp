@@ -72,12 +72,16 @@ public actual class AESGCM actual constructor(
     public actual fun decrypt(
         bytesToDecrypt: ByteArray,
         aad: ByteArray,
-    ): ByteArray =
-        try {
+    ): ByteArray {
+        // Checked here, not left to JCA: OpenJDK 17's SunJCE throws ProviderException, not
+        // AEADBadTagException, for input shorter than the tag.
+        require(bytesToDecrypt.size >= AesGcmKey.TAG_LENGTH) { "AES-GCM input is shorter than its tag" }
+        return try {
             crypt(Cipher.DECRYPT_MODE, bytesToDecrypt, aad)
         } catch (e: GeneralSecurityException) {
             throw IllegalArgumentException("AES-GCM authentication failed", e)
         }
+    }
 
     public actual fun decryptOrNull(
         bytesToDecrypt: ByteArray,

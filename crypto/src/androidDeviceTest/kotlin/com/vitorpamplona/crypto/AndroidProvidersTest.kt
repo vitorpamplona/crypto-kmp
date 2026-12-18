@@ -23,6 +23,12 @@ package com.vitorpamplona.crypto
 import android.os.Build
 import com.vitorpamplona.crypto.chacha.JcaChaCha20Poly1305
 import com.vitorpamplona.crypto.chacha.platformChaCha20Poly1305
+import com.vitorpamplona.crypto.curve25519.JcaX25519
+import com.vitorpamplona.crypto.curve25519.platformX25519
+import com.vitorpamplona.crypto.mldsa.JcaMlDsa44
+import com.vitorpamplona.crypto.mldsa.platformMlDsa44
+import com.vitorpamplona.crypto.mlkem.platformMlKem768
+import java.security.Security
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.IvParameterSpec
@@ -31,6 +37,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * What only a device can show: which of Android's own providers the JCA-backed primitives get.
@@ -58,5 +65,42 @@ class AndroidProvidersTest {
         val cbc = Cipher.getInstance("AES/CBC/NoPadding")
         cbc.init(Cipher.ENCRYPT_MODE, key, IvParameterSpec(ByteArray(16)))
         assertEquals("AndroidOpenSSL", cbc.provider.name)
+    }
+
+    @Test
+    fun x25519RunsOnAndroidOpenSslWhereItHasXdh() {
+        // Conscrypt's X25519 is BoringSSL's; where the platform has it, it must agree with the
+        // Kotlin ladder (JcaX25519's check), or this fails and the ladder runs.
+        if (Security.getProvider("AndroidOpenSSL")?.getService("KeyAgreement", "XDH") != null) {
+            assertIs<JcaX25519>(platformX25519)
+        } else {
+            assertNull(platformX25519)
+        }
+    }
+
+    @Test
+    fun mlDsaVerifiesOnAndroidOpenSslWhereItHasIt() {
+        // Conscrypt takes only seed-form ML-DSA private keys and draws its own rnd, so it can
+        // verify for MlDsa44 but not sign.
+        if (Security.getProvider("AndroidOpenSSL")?.getService("Signature", "ML-DSA") != null) {
+            val backend = assertIs<JcaMlDsa44>(platformMlDsa44)
+            assertTrue("verify" in backend.operations)
+        } else {
+            assertNull(platformMlDsa44)
+        }
+    }
+
+    @Test
+    fun mlKemStaysOnKotlinWithoutTheKemApi() {
+        // android.jar has no javax.crypto.KEM through API 37; where a device adds it, Conscrypt's
+        // ML-KEM still has to match the Kotlin code first.
+        val hasKem =
+            try {
+                Class.forName("javax.crypto.KEM")
+                true
+            } catch (e: ClassNotFoundException) {
+                false
+            }
+        if (!hasKem) assertNull(platformMlKem768)
     }
 }

@@ -79,6 +79,10 @@ public class HpkeSealed(
  * Wrong sizes and failed authentication throw [IllegalArgumentException]; [openOrNull] returns
  * null for exactly the latter. A DHKEM shared secret that is all zero (a low-order public key)
  * throws, as RFC 9180 §7.1.4 requires.
+ *
+ * With [HpkeKem.XWING], a key used many times can be parsed once: the overloads that take an
+ * [XWing.PublicKey] or an expanded [XWing.PrivateKey] skip the key's parsing or expansion on
+ * every message.
  */
 public class Hpke(
     public val kem: HpkeKem,
@@ -189,6 +193,77 @@ public class Hpke(
     public fun openOrNull(
         enc: ByteArray,
         recipientPrivateKey: ByteArray,
+        info: ByteArray,
+        aad: ByteArray,
+        ciphertext: ByteArray,
+    ): ByteArray? = setupReceiver(enc, recipientPrivateKey, info).openOrNull(aad, ciphertext)
+
+    /** SetupBaseS to a parsed X-Wing [recipientPublicKey] with fresh randomness: (enc, context). */
+    public fun setupSender(
+        recipientPublicKey: XWing.PublicKey,
+        info: ByteArray,
+    ): Pair<ByteArray, HpkeContext> = setupSender(recipientPublicKey, info, null)
+
+    /**
+     * SetupBaseS to a parsed X-Wing [recipientPublicKey], with [ephemeral] the 64 bytes of
+     * encapsulation randomness (or null for fresh ones): the same bytes as the byte-array
+     * [setupSender], without parsing the key again. Throws [IllegalArgumentException] unless
+     * [kem] is [HpkeKem.XWING].
+     */
+    public fun setupSender(
+        recipientPublicKey: XWing.PublicKey,
+        info: ByteArray,
+        ephemeral: ByteArray?,
+    ): Pair<ByteArray, HpkeContext> {
+        require(kem == HpkeKem.XWING) { "an X-Wing key needs the X-Wing HPKE KEM" }
+        val e = if (ephemeral != null) XWing.encapsulate(recipientPublicKey, ephemeral) else XWing.encapsulate(recipientPublicKey)
+        val ctx = keySchedule(e.sharedSecret, info)
+        e.sharedSecret.fill(0)
+        return e.ciphertext to ctx
+    }
+
+    /**
+     * SetupBaseR(enc, skR, info) with an expanded X-Wing [recipientPrivateKey]: the same context
+     * as the byte-array [setupReceiver], without expanding the key again. Throws
+     * [IllegalArgumentException] unless [kem] is [HpkeKem.XWING].
+     */
+    public fun setupReceiver(
+        enc: ByteArray,
+        recipientPrivateKey: XWing.PrivateKey,
+        info: ByteArray,
+    ): HpkeContext {
+        require(kem == HpkeKem.XWING) { "an X-Wing key needs the X-Wing HPKE KEM" }
+        require(enc.size == kem.encSize) { "HPKE enc must be ${kem.encSize} bytes" }
+        val sharedSecret = XWing.decapsulate(recipientPrivateKey, enc)
+        val ctx = keySchedule(sharedSecret, info)
+        sharedSecret.fill(0)
+        return ctx
+    }
+
+    /** Single-shot SealBase to a parsed X-Wing [recipientPublicKey]. */
+    public fun seal(
+        recipientPublicKey: XWing.PublicKey,
+        info: ByteArray,
+        aad: ByteArray,
+        plaintext: ByteArray,
+    ): HpkeSealed {
+        val (enc, ctx) = setupSender(recipientPublicKey, info)
+        return HpkeSealed(enc, ctx.seal(aad, plaintext))
+    }
+
+    /** Single-shot OpenBase with an expanded X-Wing [recipientPrivateKey]; throws [IllegalArgumentException] when authentication fails. */
+    public fun open(
+        enc: ByteArray,
+        recipientPrivateKey: XWing.PrivateKey,
+        info: ByteArray,
+        aad: ByteArray,
+        ciphertext: ByteArray,
+    ): ByteArray = setupReceiver(enc, recipientPrivateKey, info).open(aad, ciphertext)
+
+    /** [open] with an expanded X-Wing key, returning null when authentication fails. */
+    public fun openOrNull(
+        enc: ByteArray,
+        recipientPrivateKey: XWing.PrivateKey,
         info: ByteArray,
         aad: ByteArray,
         ciphertext: ByteArray,

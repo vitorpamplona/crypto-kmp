@@ -30,3 +30,23 @@ internal actual inline fun mul64(
 // One sign-extending machine instruction, which takes the same time for every value.
 @Suppress("NOTHING_TO_INLINE")
 internal actual inline fun widen(x: Int): Long = x.toLong()
+
+// Two sign extensions and one machine multiply, the same time for every operand.
+@Suppress("NOTHING_TO_INLINE")
+internal actual inline fun mulHi(
+    a: Int,
+    b: Int,
+): Int = ((a.toLong() * b.toLong()) shr 32).toInt()
+
+// The reference's form: two machine multiplies on 64-bit words, the same time for every operand.
+@Suppress("NOTHING_TO_INLINE")
+internal actual inline fun montgomeryMul(
+    a: Int,
+    b: Int,
+    m: Int,
+    mInv: Int,
+): Int {
+    val p = a.toLong() * b.toLong()
+    val t = p.toInt() * mInv
+    return ((p - t.toLong() * m.toLong()) ushr 32).toInt()
+}

@@ -21,6 +21,7 @@
 package com.vitorpamplona.crypto.fullvectors
 
 import com.vitorpamplona.crypto.sha3.Keccak
+import com.vitorpamplona.crypto.sha3.Keccak64
 import com.vitorpamplona.crypto.sha3.SHA3_256_RATE
 import com.vitorpamplona.crypto.sha3.SHA3_512_RATE
 import com.vitorpamplona.crypto.sha3.SHA3_SUFFIX
@@ -87,7 +88,7 @@ class Sha3FullVectorsTest {
             val merged = bits or (suffix shl k)
             // Keccak takes a suffix below 0x80: its pad10*1 end bit lands on the same byte when
             // the suffix fills bit 7 of the block's last byte. Only a bit-length message gets
-            // such a suffix; that case goes through a sponge written here on Keccak.keccakF.
+            // such a suffix; that case goes through a sponge written here on Keccak64.keccakF.
             if (merged in 0x80..0xFF && full % rate == rate - 1) {
                 return referenceSponge(msg.copyOf(full) + merged.toByte(), outLen)
             }
@@ -98,7 +99,7 @@ class Sha3FullVectorsTest {
         }
 
         /**
-         * FIPS 202 sponge over [Keccak.keccakF]: [delimited] is the message with its domain
+         * FIPS 202 sponge over [Keccak64.keccakF]: [delimited] is the message with its domain
          * bits and the first pad bit already appended; this adds the zeros and the last 1.
          */
         private fun referenceSponge(
@@ -111,8 +112,8 @@ class Sha3FullVectorsTest {
             padded[padded.size - 1] = (padded[padded.size - 1].toInt() xor 0x80).toByte()
             val state = LongArray(25)
             for (b in 0 until blocks) {
-                for (lane in 0 until rate / 8) state[lane] = state[lane] xor Keccak.readLongLe(padded, b * rate + lane * 8)
-                Keccak.keccakF(state)
+                for (lane in 0 until rate / 8) state[lane] = state[lane] xor Keccak64.readLongLe(padded, b * rate + lane * 8)
+                Keccak64.keccakF(state)
             }
             val out = ByteArray(outLen)
             var i = 0
@@ -121,7 +122,7 @@ class Sha3FullVectorsTest {
                     if (i == outLen) return out
                     out[i++] = (state[j ushr 3] ushr ((j and 7) shl 3)).toByte()
                 }
-                Keccak.keccakF(state)
+                Keccak64.keccakF(state)
             }
         }
     }
@@ -422,14 +423,14 @@ class Sha3FullVectorsTest {
         for ((i, pair) in inputs.zip(outputs).withIndex()) {
             perm.check("example $i") {
                 val state = lanes(unhex(pair.first.replace(" ", "")))
-                Keccak.keccakF(state)
+                Keccak64.keccakF(state)
                 diff("state", bytes(state), pair.second.replace(" ", ""))
             }
         }
         report.finish()
     }
 
-    private fun lanes(b: ByteArray): LongArray = LongArray(25) { Keccak.readLongLe(b, 8 * it) }
+    private fun lanes(b: ByteArray): LongArray = LongArray(25) { Keccak64.readLongLe(b, 8 * it) }
 
     private fun bytes(state: LongArray): ByteArray = ByteArray(200) { (state[it / 8] ushr (8 * (it % 8))).toByte() }
 

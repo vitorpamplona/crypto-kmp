@@ -53,6 +53,59 @@ class XWingTest {
         }
     }
 
+    /** The draft's vectors through the parsed keys, plus one key used for 100 encapsulations. */
+    @Test
+    fun parsedKeys() {
+        for ((i, row) in XWING_VECTORS.withIndex()) {
+            val (_, sk, pk, eseed, ct) = row.split("|")
+            val ss = row.split("|")[5]
+            val privateKey = XWing.PrivateKey.fromBytes(sk.hexToByteArray())
+            assertEquals(pk, privateKey.publicKey.toByteArray().toHexKey(), "vector $i pk")
+            assertEquals(sk, privateKey.toByteArray().toHexKey(), "vector $i sk")
+            val publicKey = XWing.PublicKey.fromBytes(pk.hexToByteArray())
+            assertEquals(pk, publicKey.toByteArray().toHexKey(), "vector $i parsed pk")
+            for (key in listOf(publicKey, privateKey.publicKey)) {
+                val sent = XWing.encapsulate(key, eseed.hexToByteArray())
+                assertEquals(ct, sent.ciphertext.toHexKey(), "vector $i ct")
+                assertEquals(ss, sent.sharedSecret.toHexKey(), "vector $i ss")
+            }
+            assertEquals(ss, XWing.decapsulate(privateKey, ct.hexToByteArray()).toHexKey(), "vector $i decaps")
+        }
+
+        val privateKey = XWing.PrivateKey.fromBytes(ByteArray(32) { (it * 11).toByte() })
+        val publicKey = XWing.PublicKey.fromBytes(privateKey.publicKey.toByteArray())
+        repeat(100) { i ->
+            val eseed = ByteArray(64) { (it + i).toByte() }
+            val sent = XWing.encapsulate(publicKey, eseed)
+            assertContentEquals(XWing.encapsulate(publicKey.toByteArray(), eseed).ciphertext, sent.ciphertext, "call $i")
+            assertContentEquals(sent.sharedSecret, XWing.decapsulate(privateKey, sent.ciphertext), "call $i")
+            val fresh = XWing.encapsulate(publicKey)
+            assertContentEquals(fresh.sharedSecret, XWing.decapsulate(privateKey, fresh.ciphertext), "fresh call $i")
+        }
+
+        // Parsing applies the byte calls' checks.
+        assertFailsWith<IllegalArgumentException> { XWing.PrivateKey.fromBytes(ByteArray(31)) }
+        assertFailsWith<IllegalArgumentException> { XWing.PublicKey.fromBytes(ByteArray(1215)) }
+        val overflow =
+            publicKey.toByteArray().also {
+                it[0] = 0xff.toByte()
+                it[1] = 0x0f
+            }
+        assertFailsWith<IllegalArgumentException> { XWing.PublicKey.fromBytes(overflow) }
+        assertFailsWith<IllegalArgumentException> { XWing.encapsulate(overflow, ByteArray(64)) }
+        assertFailsWith<IllegalArgumentException> { XWing.decapsulate(privateKey, ByteArray(1119)) }
+        assertFailsWith<IllegalArgumentException> { XWing.encapsulate(publicKey, ByteArray(63)) }
+
+        // A wiped key fails cleanly; its public key still works.
+        val ct = XWing.encapsulate(privateKey.publicKey).ciphertext
+        privateKey.wipe()
+        assertFailsWith<IllegalStateException> { XWing.decapsulate(privateKey, ct) }
+        assertFailsWith<IllegalStateException> { privateKey.toByteArray() }
+        XWing.encapsulate(privateKey.publicKey)
+        assertEquals("XWing.PrivateKey(<secret>)", privateKey.toString())
+        assertEquals("XWing.PublicKey(<1216 bytes>)", publicKey.toString())
+    }
+
     @Test
     fun roundTripAndValidation() {
         val pair = XWing.generateKeyPair()

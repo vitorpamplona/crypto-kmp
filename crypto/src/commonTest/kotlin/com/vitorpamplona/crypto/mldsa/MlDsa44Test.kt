@@ -185,6 +185,130 @@ class MlDsa44Test {
         }
     }
 
+    /** ACVP and Wycheproof through the parsed keys: the same signatures, verdicts and rejections as the byte-array calls. */
+    @Test
+    fun parsedKeysOnEveryVector() {
+        for (row in ACVP_MLDSA44_SIGGEN) {
+            val p = row.split("|")
+            val (tc, kind, skHex, messageHex) = p
+            val sk = MlDsa44.PrivateKey.fromBytes(skHex.hexToByteArray())
+            assertEquals(skHex, sk.toByteArray().toHexKey(), "sigGen $tc encoding")
+            val message = messageHex.hexToByteArray()
+            val context = p[4].hexToByteArray()
+            val rnd = p[5].hexToByteArray()
+            val signature =
+                when (kind) {
+                    "ext" -> MlDsa44.signInternal(sk, messagePrime(message, context), rnd)
+                    "int" -> MlDsa44.signInternal(sk, message, rnd)
+                    "mu" -> MlDsa44.signMu(sk, message, rnd)
+                    else -> fail("unknown interface $kind")
+                }
+            assertTrue(matches(p[6], signature), "sigGen $tc ($kind)")
+            if (kind == "ext" && rnd.all { it.toInt() == 0 }) {
+                assertContentEquals(signature, MlDsa44.sign(sk, message, context, deterministic = true), "sigGen $tc public API")
+            }
+        }
+        for (row in ACVP_MLDSA44_SIGVER) {
+            val p = row.split("|")
+            val (tc, kind, passed, pkHex) = p
+            val pk = MlDsa44.PublicKey.fromBytes(pkHex.hexToByteArray())
+            val message = p[4].hexToByteArray()
+            val signature = p[6].hexToByteArray()
+            val ok =
+                when (kind) {
+                    "ext" -> MlDsa44.verify(pk, message, signature, p[5].hexToByteArray())
+                    "int" -> MlDsa44.verifyInternal(pk, message, signature)
+                    "mu" -> MlDsa44.verifyMu(pk, message, signature)
+                    else -> fail("unknown interface $kind")
+                }
+            assertEquals(passed == "true", ok, "sigVer $tc ($kind)")
+        }
+        for (row in WYCHEPROOF_MLDSA44_SIGN_NOSEED) {
+            val p = row.split("|")
+            val (tc, _, flags) = p
+            val skHex = WYCHEPROOF_MLDSA44_NOSEED_KEYS[p[3].toInt()].split("|")[0]
+            val parsed =
+                try {
+                    MlDsa44.PrivateKey.fromBytes(skHex.hexToByteArray())
+                } catch (e: IllegalArgumentException) {
+                    null
+                }
+            val bytes = signOrNull { MlDsa44.sign(skHex.hexToByteArray(), p[4].hexToByteArray(), p[6].hexToByteArray(), deterministic = true) }
+            if (parsed == null) {
+                assertEquals(null, bytes, "tc $tc ($flags): the key fails to parse, so the byte call must reject it")
+            } else if (p[4].isNotEmpty() || p[5].isEmpty()) {
+                val ours = signOrNull { MlDsa44.sign(parsed, p[4].hexToByteArray(), p[6].hexToByteArray(), deterministic = true) }
+                assertEquals(bytes?.toHexKey(), ours?.toHexKey(), "tc $tc ($flags)")
+            }
+        }
+        for (row in WYCHEPROOF_MLDSA44_VERIFY) {
+            val p = row.split("|")
+            val (tc, result, flags, index) = p
+            val pkBytes = WYCHEPROOF_MLDSA44_VERIFY_KEYS[index.toInt()].hexToByteArray()
+            val pk =
+                try {
+                    MlDsa44.PublicKey.fromBytes(pkBytes)
+                } catch (e: IllegalArgumentException) {
+                    assertEquals(false, pkBytes.size == MlDsa44.PUBLIC_KEY_SIZE, "tc $tc only a wrong length fails to parse")
+                    assertEquals("invalid", result, "tc $tc ($flags)")
+                    continue
+                }
+            val msg = p[4]
+            val mu = p[5]
+            val sig = p[7].hexToByteArray()
+            val ok =
+                if (msg.isEmpty() && mu.isNotEmpty()) {
+                    MlDsa44.verifyMu(pk, mu.hexToByteArray(), sig)
+                } else {
+                    MlDsa44.verify(pk, msg.hexToByteArray(), sig, p[6].hexToByteArray())
+                }
+            assertEquals(result == "valid", ok, "tc $tc ($flags)")
+        }
+    }
+
+    private fun signOrNull(block: () -> ByteArray): ByteArray? =
+        try {
+            block()
+        } catch (e: IllegalArgumentException) {
+            null
+        }
+
+    /** One parsed key pair for 100 signatures: deterministic ones match the byte call, hedged ones verify. */
+    @Test
+    fun oneKeyManyCalls() {
+        val pair = MlDsa44.keyPairFromSeed(ByteArray(32) { (it * 13).toByte() })
+        val sk = MlDsa44.PrivateKey.fromBytes(pair.privateKey)
+        val pk = MlDsa44.PublicKey.fromBytes(pair.publicKey)
+        val context = "ctx".encodeToByteArray()
+        repeat(100) { i ->
+            val message = ByteArray(i) { (it * i).toByte() }
+            val deterministic = MlDsa44.sign(sk, message, context, deterministic = true)
+            assertContentEquals(MlDsa44.sign(pair.privateKey, message, context, deterministic = true), deterministic, "call $i")
+            assertTrue(MlDsa44.verify(pk, message, deterministic, context), "call $i")
+            val hedged = MlDsa44.sign(sk, message)
+            assertTrue(MlDsa44.verify(pk, message, hedged), "hedged call $i")
+            assertTrue(MlDsa44.verify(pair.publicKey, message, hedged), "hedged call $i, byte verify")
+            assertFalse(MlDsa44.verify(pk, message, hedged, context), "hedged call $i, other context")
+        }
+        assertContentEquals(pair.privateKey, sk.toByteArray())
+        assertContentEquals(pair.publicKey, pk.toByteArray())
+        assertFailsWith<IllegalArgumentException> { MlDsa44.sign(sk, ByteArray(0), ByteArray(256)) }
+        assertFalse(MlDsa44.verify(pk, ByteArray(0), ByteArray(MlDsa44.SIGNATURE_SIZE), ByteArray(256)))
+        assertFalse(MlDsa44.verify(pk, ByteArray(0), ByteArray(MlDsa44.SIGNATURE_SIZE - 1)))
+        assertFailsWith<IllegalArgumentException> { MlDsa44.PrivateKey.fromBytes(ByteArray(2559)) }
+        assertFailsWith<IllegalArgumentException> { MlDsa44.PublicKey.fromBytes(ByteArray(1313)) }
+        // An s1 coefficient of 7 (3-bit 0b111, above 2 * eta) is malformed: parsing rejects it as signing does.
+        val malformed = pair.privateKey.copyOf().also { it[128] = 0x07 }
+        assertFailsWith<IllegalArgumentException> { MlDsa44.PrivateKey.fromBytes(malformed) }
+        assertFailsWith<IllegalArgumentException> { MlDsa44.sign(malformed, ByteArray(0)) }
+
+        sk.use { MlDsa44.sign(it, ByteArray(1)) }
+        assertFailsWith<IllegalStateException> { MlDsa44.sign(sk, ByteArray(1)) }
+        assertFailsWith<IllegalStateException> { sk.toByteArray() }
+        assertEquals("MlDsa44.PrivateKey(<secret>)", sk.toString())
+        assertEquals("MlDsa44.PublicKey(<1312 bytes>)", pk.toString())
+    }
+
     @Test
     fun hedgedRoundTripAndTampering() {
         val pair = MlDsa44.generateKeyPair()

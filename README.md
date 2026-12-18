@@ -26,7 +26,7 @@ From Maven Central, nothing to set up:
 
 ```kotlin
 dependencies {
-    implementation("com.vitorpamplona.crypto:crypto:2.1.2")
+    implementation("com.vitorpamplona.crypto:crypto:2.2.0")
 }
 ```
 
@@ -75,12 +75,12 @@ commit it. Version 2.1.1 is on Nostr only; Maven Central has up to 2.1.0 and eve
 | AES-CBC with PKCS#7 | `aes` | JCA | CommonCrypto | Kotlin, constant-time | Kotlin, constant-time |
 | ChaCha20, Poly1305 | `chacha` | Kotlin | Kotlin | Kotlin | Kotlin |
 | ChaCha20-Poly1305, XChaCha20-Poly1305 | `chacha` | JCA where it is native or vectorised, else Kotlin | Kotlin | Kotlin | Kotlin |
-| X25519, Ed25519 | `curve25519` | Kotlin (Ed25519 hashes with JCA) | Kotlin | Kotlin | Kotlin |
+| X25519, Ed25519 | `curve25519` | Kotlin (Ed25519 hashes with JCA); X25519 on Android's Conscrypt where it has it | Kotlin | Kotlin | Kotlin |
 | P-256 (secp256r1) ECDH (`P256`) | `ec` | Kotlin | Kotlin | Kotlin | Kotlin |
 | SHA3-256, SHA3-512, SHAKE128, SHAKE256 (FIPS 202; `Shake` for incremental use) | `sha3` | Kotlin | Kotlin | Kotlin | Kotlin |
-| ML-KEM-768 (FIPS 203, `MlKem768`) | `mlkem` | Kotlin, constant-time | Kotlin, constant-time | Kotlin, constant-time | Kotlin, constant-time |
-| ML-DSA-44 (FIPS 204, pure, hedged or deterministic, `MlDsa44`) | `mldsa` | Kotlin, constant-time | Kotlin, constant-time | Kotlin, constant-time | Kotlin, constant-time |
-| X-Wing (draft-connolly-cfrg-xwing-kem-06, `XWing`) | `xwing` | Kotlin | Kotlin | Kotlin | Kotlin |
+| ML-KEM-768 (FIPS 203, `MlKem768`) | `mlkem` | JCA on Java 21+ (encapsulate, decapsulate), else Kotlin, constant-time | Kotlin, constant-time | Kotlin, constant-time | Kotlin, constant-time |
+| ML-DSA-44 (FIPS 204, pure, hedged or deterministic, `MlDsa44`) | `mldsa` | JCA on Java 21+ (sign; verify of a byte-array key, as a parsed key verifies faster on Kotlin; empty context), Android's Conscrypt (verify), else Kotlin, constant-time | Kotlin, constant-time | Kotlin, constant-time | Kotlin, constant-time |
+| X-Wing (draft-connolly-cfrg-xwing-kem-06, `XWing`) | `xwing` | on the ML-KEM and X25519 above | Kotlin | Kotlin | Kotlin |
 | HPKE base mode (RFC 9180; DHKEM(X25519) or X-Wing, HKDF-SHA256/384/512, AES-GCM, ChaCha20-Poly1305, export-only) | `hpke` | on the above | on the above | on the above | on the above |
 | Secure random (`RandomInstance`) | `random` | `java.security.SecureRandom` | `SecRandomCopyBytes` | `getrandom(2)` | `crypto.getRandomValues` |
 
@@ -92,12 +92,23 @@ HotSpot compiles both ChaCha20 and Poly1305 to vector instructions (JDK 20+ on a
 Java 17's SunJCE is pure Java and slower than the Kotlin code, so there the Kotlin code runs.
 The provider is picked by name and checked against the Kotlin output once, at first use.
 
+ML-KEM-768 and ML-DSA-44 do the same with OpenJDK's own (SunJCE and SUN, in JDK 24+ and the
+21.0.13 backport), 1.2-2x as fast as the Kotlin code from Java 21 (BENCHMARKS.md); key
+generation, an ML-DSA context string and Java 17 (whose 17.0.21 backport is slower) keep the
+Kotlin code.
+X-Wing's ML-KEM half, and through it HPKE's X-Wing suite, runs on the same. X25519 calls Android's
+Conscrypt (BoringSSL) where the device has it, never OpenJDK's, which is slower than the Kotlin
+ladder. Each operation is checked once, at first use, against the Kotlin code's output for fixed
+inputs (stored, so the check runs no Kotlin ML-KEM or ML-DSA), and any call the provider throws
+on runs the Kotlin code, so the bytes and exceptions are the same everywhere.
+
 On the web everything but the random numbers is Kotlin: Web Crypto's digests and ciphers are
 async-only (they return a `Promise`), so they can't sit behind this synchronous API. Kotlin/JS has
 no 64-bit integers and emulates `Long`, which makes the 64-bit arithmetic of SHA-512, GHASH,
 Poly1305 and Curve25519 slower there than anywhere else: an X25519 or Ed25519 operation takes tens
-of milliseconds in Node.js. Kotlin/Wasm runs 64-bit arithmetic natively, so prefer `wasmJs` where
-those are on a hot path. The emulated `Long` multiply also branches on its operands, so every
+of milliseconds in Node.js. SHA-3, SHAKE and the ML-KEM and ML-DSA arithmetic avoid `Long` there:
+Kotlin/JS gets a 32-bit Keccak-f[1600] and Montgomery products built from `Math.imul`. Kotlin/Wasm
+runs 64-bit arithmetic natively, so prefer `wasmJs` where the others are on a hot path. The emulated `Long` multiply also branches on its operands, so every
 product of secrets here goes through a branch-free multiply on Kotlin/JS instead.
 
 ## Usage
@@ -109,10 +120,17 @@ import com.vitorpamplona.crypto.curve25519.Ed25519
 import com.vitorpamplona.crypto.curve25519.X25519
 import com.vitorpamplona.crypto.digest.DigestInstance
 import com.vitorpamplona.crypto.ec.P256
+import com.vitorpamplona.crypto.hpke.Hpke
+import com.vitorpamplona.crypto.hpke.HpkeAead
+import com.vitorpamplona.crypto.hpke.HpkeKdf
+import com.vitorpamplona.crypto.hpke.HpkeKem
 import com.vitorpamplona.crypto.kdf.Hkdf
 import com.vitorpamplona.crypto.mac.MacInstance
+import com.vitorpamplona.crypto.mldsa.MlDsa44
+import com.vitorpamplona.crypto.mlkem.MlKem768
 import com.vitorpamplona.crypto.random.RandomInstance
 import com.vitorpamplona.crypto.sha2.sha256
+import com.vitorpamplona.crypto.xwing.XWing
 
 val digest = sha256("hello".encodeToByteArray())
 
@@ -153,6 +171,24 @@ check(Ed25519.verify(message, signature, signer.publicKey))
 val ours = P256.generateKeyPair()
 val theirs = P256.generateKeyPair()
 val p256Shared = P256.dh(ours.privateKey, theirs.publicKey) // throws on an invalid peer point
+
+// Post-quantum keys are byte arrays too. A key used more than once can be parsed once: the
+// parsed form keeps the decoded key and its expanded matrix, which is most of each call's work.
+val kem = MlKem768.generateKeyPair()
+val encapsulationKey = MlKem768.EncapsulationKey.fromBytes(kem.encapsulationKey) // runs FIPS 203's key check
+val sent = MlKem768.encapsulate(encapsulationKey)
+MlKem768.DecapsulationKey.fromBytes(kem.decapsulationKey).use { dk -> // use { } wipes it
+    check(MlKem768.decapsulate(dk, sent.ciphertext).contentEquals(sent.sharedSecret))
+}
+val xWing = XWing.PrivateKey.fromBytes(XWing.generateKeyPair().privateKey) // expanded once
+val hpke = Hpke(HpkeKem.XWING, HpkeKdf.HKDF_SHA256, HpkeAead.AES_128_GCM)
+val box = hpke.seal(xWing.publicKey, info, aad, plaintext)
+val letter = hpke.open(box.enc, xWing, info, aad, box.ciphertext)
+val dsa = MlDsa44.PrivateKey.fromBytes(MlDsa44.generateKeyPair().privateKey)
+val pqSignature = MlDsa44.sign(dsa, message)
+// Parsed public keys are equal when their encodings are (usable as map keys); secret ones only
+// to themselves.
+check(encapsulationKey == MlKem768.EncapsulationKey.fromBytes(kem.encapsulationKey))
 ```
 
 Every platform accepts and rejects the same inputs, with the same exceptions:

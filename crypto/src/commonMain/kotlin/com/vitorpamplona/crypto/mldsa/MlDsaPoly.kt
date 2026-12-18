@@ -20,17 +20,15 @@
  */
 package com.vitorpamplona.crypto.mldsa
 
-import com.vitorpamplona.crypto.mul64
+import com.vitorpamplona.crypto.montgomeryMul
 import com.vitorpamplona.crypto.sha3.Shake
-import com.vitorpamplona.crypto.toUnsignedLong
-import com.vitorpamplona.crypto.widen
 
 /*
  * The ring arithmetic of FIPS 204 (ML-DSA), ported from the CRYSTALS-Dilithium reference
  * implementation (github.com/pq-crystals/dilithium, ref/, public domain / CC0). Coefficients
- * are Int; 64-bit products go through [mul64] and signed widening through [widen] (each a
- * plain machine operation off Kotlin/JS, a branch-free emulation on it), so the arithmetic
- * takes no branch on a value on any target.
+ * are Int, and the only wide product, Montgomery multiplication's, goes through
+ * [montgomeryMul] (the reference's 64-bit form off Kotlin/JS, 32-bit pieces with no `Long` on
+ * it), so the arithmetic takes no branch on a value on any target.
  * The rejection loops (matrix, secret and challenge sampling, the signing restarts) are FIPS
  * 204's own: what they leak is independent of the key.
  */
@@ -39,6 +37,9 @@ internal object MlDsaPoly {
     const val Q = 8380417
     const val D = 13
     private const val QINV = 58728449 // q^-1 mod 2^32
+
+    /** The widest field [packBits] and [unpackBits] take, so that an Int holds their accumulator. */
+    private const val MAX_PACK_BITS = 24
 
     /** 1753^bitrev8(i) * 2^32 mod q, centred; [0] is unused (the reference's zetas table, computed). */
     val ZETAS: IntArray =
@@ -60,16 +61,11 @@ internal object MlDsaPoly {
             z[0] = 0
         }
 
-    /** a * 2^-32 mod q in (-q, q), for |a| < q * 2^31. */
-    fun montgomeryReduce(a: Long): Int {
-        val t = a.toInt() * QINV
-        return ((a - mul64(widen(t), Q.toLong())) ushr 32).toInt()
-    }
-
+    /** a * b * 2^-32 mod q in (-q, q), for |a * b| < q * 2^31: montgomery_reduce(a * b). */
     fun mulMont(
         a: Int,
         b: Int,
-    ): Int = montgomeryReduce(mul64(widen(a), widen(b)))
+    ): Int = montgomeryMul(a, b, Q, QINV)
 
     /** a mod q in (-6283009, 6283007], for a <= 2^31 - 2^22 - 1. */
     fun reduce32(a: Int): Int {
@@ -140,6 +136,15 @@ internal object MlDsaPoly {
         }
     }
 
+    /** c -= a * b, pointwise in the NTT domain: [pointwise] into a scratch polynomial and [sub], without the scratch. */
+    fun subPointwise(
+        c: IntArray,
+        a: IntArray,
+        b: IntArray,
+    ) {
+        for (i in 0 until N) c[i] -= mulMont(a[i], b[i])
+    }
+
     fun reduce(a: IntArray) {
         for (i in 0 until N) a[i] = reduce32(a[i])
     }
@@ -185,24 +190,41 @@ internal object MlDsaPoly {
         return false
     }
 
+    /** SHAKE128's block, what [uniform] reads at a time. */
+    const val SHAKE128_BLOCK_BYTES = 168
+
+    /** SHAKE256's block, what [uniformEta2] reads at a time. */
+    const val SHAKE256_BLOCK_BYTES = 136
+
     /** RejNTTPoly(rho || nonce): coefficients below q from SHAKE128, public input only. */
     fun uniform(
         a: IntArray,
         rho: ByteArray,
         nonce: Int,
+    ): Unit = uniform(a, rho, nonce, Shake.shake128(), ByteArray(SHAKE128_BLOCK_BYTES))
+
+    /**
+     * [uniform] on the caller's SHAKE128 [xof] (reset first) and [SHAKE128_BLOCK_BYTES]-byte [buf],
+     * so the 16 polynomials of A allocate them once (on Node.js an array over 64 bytes costs
+     * 1-2 µs).
+     */
+    fun uniform(
+        a: IntArray,
+        rho: ByteArray,
+        nonce: Int,
+        xof: Shake,
+        buf: ByteArray,
     ) {
-        val xof =
-            Shake
-                .shake128()
-                .update(rho)
-                .update(nonce and 0xFF)
-                .update(nonce ushr 8)
-        val buf = ByteArray(168)
+        xof.reset()
+        xof
+            .update(rho)
+            .update(nonce and 0xFF)
+            .update(nonce ushr 8)
         var ctr = 0
         while (ctr < N) {
-            xof.squeeze(buf)
+            xof.squeeze(buf, 0, SHAKE128_BLOCK_BYTES)
             var pos = 0
-            while (ctr < N && pos + 3 <= buf.size) {
+            while (ctr < N && pos + 3 <= SHAKE128_BLOCK_BYTES) {
                 val t =
                     ((buf[pos].toInt() and 0xFF) or ((buf[pos + 1].toInt() and 0xFF) shl 8) or ((buf[pos + 2].toInt() and 0xFF) shl 16)) and
                         0x7FFFFF
@@ -219,33 +241,48 @@ internal object MlDsaPoly {
         nonce: Int,
     ) {
         val xof = Shake.shake256()
-        val buf = ByteArray(136)
+        val buf = ByteArray(SHAKE256_BLOCK_BYTES)
         try {
-            xof
-                .update(rhoPrime)
-                .update(nonce and 0xFF)
-                .update(nonce ushr 8)
-            var ctr = 0
-            while (ctr < N) {
-                xof.squeeze(buf)
-                var pos = 0
-                while (ctr < N && pos < buf.size) {
-                    var t0 = buf[pos].toInt() and 0x0F
-                    var t1 = (buf[pos].toInt() and 0xFF) ushr 4
-                    pos++
-                    if (t0 < 15) {
-                        t0 -= ((205 * t0) ushr 10) * 5
-                        a[ctr++] = 2 - t0
-                    }
-                    if (t1 < 15 && ctr < N) {
-                        t1 -= ((205 * t1) ushr 10) * 5
-                        a[ctr++] = 2 - t1
-                    }
-                }
-            }
+            uniformEta2(a, rhoPrime, nonce, xof, buf)
         } finally {
             xof.reset()
             buf.fill(0)
+        }
+    }
+
+    /**
+     * [uniformEta2] on the caller's SHAKE256 [xof] (reset first) and [SHAKE256_BLOCK_BYTES]-byte
+     * [buf]. Both hold secrets afterwards: the caller resets and wipes them when done.
+     */
+    fun uniformEta2(
+        a: IntArray,
+        rhoPrime: ByteArray,
+        nonce: Int,
+        xof: Shake,
+        buf: ByteArray,
+    ) {
+        xof.reset()
+        xof
+            .update(rhoPrime)
+            .update(nonce and 0xFF)
+            .update(nonce ushr 8)
+        var ctr = 0
+        while (ctr < N) {
+            xof.squeeze(buf, 0, SHAKE256_BLOCK_BYTES)
+            var pos = 0
+            while (ctr < N && pos < SHAKE256_BLOCK_BYTES) {
+                var t0 = buf[pos].toInt() and 0x0F
+                var t1 = (buf[pos].toInt() and 0xFF) ushr 4
+                pos++
+                if (t0 < 15) {
+                    t0 -= ((205 * t0) ushr 10) * 5
+                    a[ctr++] = 2 - t0
+                }
+                if (t1 < 15 && ctr < N) {
+                    t1 -= ((205 * t1) ushr 10) * 5
+                    a[ctr++] = 2 - t1
+                }
+            }
         }
     }
 
@@ -256,9 +293,8 @@ internal object MlDsaPoly {
         tau: Int,
     ) {
         val xof = Shake.shake256().update(seed)
-        val first = xof.squeeze(8)
-        var signs = 0L
-        for (i in 0 until 8) signs = signs or ((first[i].toInt() and 0xFF).toLong() shl (8 * i))
+        // The first 64 bits, little-endian, are the signs: bit k for the k-th coefficient set.
+        val signs = xof.squeeze(8)
         c.fill(0)
         val one = ByteArray(1)
         for (i in N - tau until N) {
@@ -267,9 +303,9 @@ internal object MlDsaPoly {
                 xof.squeeze(one)
                 b = one[0].toInt() and 0xFF
             } while (b > i)
+            val k = i - (N - tau)
             c[i] = c[b]
-            c[b] = 1 - 2 * (signs and 1L).toInt()
-            signs = signs ushr 1
+            c[b] = 1 - 2 * ((signs[k ushr 3].toInt() ushr (k and 7)) and 1)
         }
     }
 
@@ -374,12 +410,14 @@ internal object MlDsaPoly {
         values: IntArray,
         bits: Int,
     ) {
-        var acc = 0L
+        // An Int accumulator: it holds at most 7 + bits <= 31 bits.
+        require(bits <= MAX_PACK_BITS) { "bit width $bits over $MAX_PACK_BITS: the Int accumulator would overflow" }
+        var acc = 0
         var accBits = 0
         var o = off
-        val mask = (1L shl bits) - 1
+        val mask = (1 shl bits) - 1
         for (v in values) {
-            acc = acc or ((v.toUnsignedLong() and mask) shl accBits)
+            acc = acc or ((v and mask) shl accBits)
             accBits += bits
             while (accBits >= 8) {
                 out[o++] = acc.toByte()
@@ -438,16 +476,18 @@ internal object MlDsaPoly {
         off: Int,
         bits: Int,
     ) {
-        var acc = 0L
+        // An Int accumulator: it holds at most 7 + bits <= 31 bits.
+        require(bits <= MAX_PACK_BITS) { "bit width $bits over $MAX_PACK_BITS: the Int accumulator would overflow" }
+        var acc = 0
         var accBits = 0
         var o = off
-        val mask = (1L shl bits) - 1
+        val mask = (1 shl bits) - 1
         for (i in 0 until N) {
             while (accBits < bits) {
-                acc = acc or ((input[o++].toInt() and 0xFF).toLong() shl accBits)
+                acc = acc or ((input[o++].toInt() and 0xFF) shl accBits)
                 accBits += 8
             }
-            values[i] = (acc and mask).toInt()
+            values[i] = acc and mask
             acc = acc ushr bits
             accBits -= bits
         }

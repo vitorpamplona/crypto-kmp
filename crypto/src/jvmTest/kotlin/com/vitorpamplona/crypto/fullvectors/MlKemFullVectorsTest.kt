@@ -50,7 +50,10 @@ class MlKemFullVectorsTest {
             for (t in g.objs("tests")) {
                 s.check("tcId=${t.int("tcId")}") {
                     val kp = MlKem768.keyPairFromSeed(t.bytes("d") + t.bytes("z"))
+                    val key = MlKem768.decapsulationKeyFromSeed(t.bytes("d") + t.bytes("z"))
                     diff("ek", kp.encapsulationKey, t.str("ek")) ?: diff("dk", kp.decapsulationKey, t.str("dk"))
+                        ?: diff("ek (parsed key)", key.encapsulationKey.toByteArray(), t.str("ek"))
+                        ?: diff("dk (parsed key)", key.toByteArray(), t.str("dk"))
                 }
             }
         }
@@ -80,6 +83,7 @@ class MlKemFullVectorsTest {
                                 diff("c", e.ciphertext, t.str("c"))
                                     ?: diff("k", e.sharedSecret, t.str("k"))
                                     ?: diff("decapsulate(dk, c)", MlKem768.decapsulate(t.bytes("dk"), e.ciphertext), t.str("k"))
+                                    ?: parsed(t.bytes("ek"), t.bytes("m"), t.bytes("dk"), t.str("c"), t.str("k"))
                             }
                         }
 
@@ -94,6 +98,7 @@ class MlKemFullVectorsTest {
                                         t.bytes("dk")
                                     }
                                 diff("k", MlKem768.decapsulate(dk, t.bytes("c")), t.str("k"))
+                                    ?: diff("k (parsed key)", MlKem768.decapsulate(MlKem768.DecapsulationKey.fromBytes(dk), t.bytes("c")), t.str("k"))
                             }
                         }
 
@@ -104,6 +109,7 @@ class MlKemFullVectorsTest {
                                 when {
                                     MlKem768.isValidEncapsulationKey(ek) != want -> "isValidEncapsulationKey ${!want}, want $want"
                                     !want && !rejects { MlKem768.encapsulate(ek, zeros32) } -> "encapsulate accepted an invalid key"
+                                    rejects { MlKem768.EncapsulationKey.fromBytes(ek) } == want -> "EncapsulationKey.fromBytes ${if (want) "rejected" else "accepted"} it"
                                     else -> null
                                 }
                             }
@@ -116,6 +122,7 @@ class MlKemFullVectorsTest {
                                 when {
                                     MlKem768.isValidDecapsulationKey(dk) != want -> "isValidDecapsulationKey ${!want}, want $want"
                                     !want && !rejects { MlKem768.decapsulate(dk, ByteArray(MlKem768.CIPHERTEXT_SIZE)) } -> "decapsulate accepted an invalid key"
+                                    rejects { MlKem768.DecapsulationKey.fromBytes(dk) } == want -> "DecapsulationKey.fromBytes ${if (want) "rejected" else "accepted"} it"
                                     else -> null
                                 }
                             }
@@ -157,7 +164,10 @@ class MlKemFullVectorsTest {
                         val kp = MlKem768.keyPairFromSeed(t.bytes("seed"))
                         t.strOrNull("ek")?.takeIf { it.isNotEmpty() }?.let { ek -> diff("ek", kp.encapsulationKey, ek)?.let { return@check it } }
                         diff("K", MlKem768.decapsulate(kp.decapsulationKey, t.bytes("c")), t.str("K"))
-                    } else if (rejects { MlKem768.decapsulate(MlKem768.keyPairFromSeed(t.bytes("seed")).decapsulationKey, t.bytes("c")) }) {
+                            ?: diff("K (parsed key)", MlKem768.decapsulate(MlKem768.decapsulationKeyFromSeed(t.bytes("seed")), t.bytes("c")), t.str("K"))
+                    } else if (rejects { MlKem768.decapsulate(MlKem768.keyPairFromSeed(t.bytes("seed")).decapsulationKey, t.bytes("c")) } &&
+                        rejects { MlKem768.decapsulate(MlKem768.decapsulationKeyFromSeed(t.bytes("seed")), t.bytes("c")) }
+                    ) {
                         null
                     } else {
                         "accepted"
@@ -173,11 +183,14 @@ class MlKemFullVectorsTest {
                     val ek = t.bytes("ek")
                     if (t.str("result") == "valid") {
                         val e = MlKem768.encapsulate(ek, t.bytes("m"))
+                        val p = MlKem768.encapsulate(MlKem768.EncapsulationKey.fromBytes(ek), t.bytes("m"))
                         diff("c", e.ciphertext, t.str("c")) ?: diff("K", e.sharedSecret, t.str("K"))
+                            ?: diff("c (parsed key)", p.ciphertext, t.str("c")) ?: diff("K (parsed key)", p.sharedSecret, t.str("K"))
                     } else {
                         when {
                             MlKem768.isValidEncapsulationKey(ek) -> "isValidEncapsulationKey accepted it"
                             !rejects { MlKem768.encapsulate(ek, t.bytes("m")) } -> "encapsulate accepted it"
+                            !rejects { MlKem768.encapsulate(MlKem768.EncapsulationKey.fromBytes(ek), t.bytes("m")) } -> "EncapsulationKey.fromBytes accepted it"
                             else -> null
                         }
                     }
@@ -191,7 +204,10 @@ class MlKemFullVectorsTest {
                 semi.check(t.id()) {
                     if (t.str("result") == "valid") {
                         diff("K", MlKem768.decapsulate(t.bytes("dk"), t.bytes("c")), t.str("K"))
-                    } else if (rejects { MlKem768.decapsulate(t.bytes("dk"), t.bytes("c")) }) {
+                            ?: diff("K (parsed key)", MlKem768.decapsulate(MlKem768.DecapsulationKey.fromBytes(t.bytes("dk")), t.bytes("c")), t.str("K"))
+                    } else if (rejects { MlKem768.decapsulate(t.bytes("dk"), t.bytes("c")) } &&
+                        rejects { MlKem768.decapsulate(MlKem768.DecapsulationKey.fromBytes(t.bytes("dk")), t.bytes("c")) }
+                    ) {
                         null
                     } else {
                         "accepted"
@@ -200,6 +216,20 @@ class MlKemFullVectorsTest {
             }
         }
         report.finish()
+    }
+
+    /** Encaps to a parsed [ek] with [m] and Decaps of [c] with a parsed [dk]: null when both give the vector's bytes. */
+    private fun parsed(
+        ek: ByteArray,
+        m: ByteArray,
+        dk: ByteArray,
+        c: String,
+        k: String,
+    ): String? {
+        val e = MlKem768.encapsulate(MlKem768.EncapsulationKey.fromBytes(ek), m)
+        return diff("c (parsed key)", e.ciphertext, c)
+            ?: diff("k (parsed key)", e.sharedSecret, k)
+            ?: diff("decapsulate (parsed key)", MlKem768.decapsulate(MlKem768.DecapsulationKey.fromBytes(dk), unhex(c)), k)
     }
 
     /** `name = value` lines; a name that appears twice (r, dkPKE) keeps every value in order. */
@@ -271,6 +301,7 @@ class MlKemFullVectorsTest {
         inter.check("Encaps: c") { diff("c", enc.ciphertext, one("c")) }
         inter.check("Encaps: K") { diff("K", enc.sharedSecret, one("K")) }
         inter.check("Decaps: K") { diff("K", MlKem768.decapsulate(dk, unhex(one("c"))), one("K")) }
+        inter.check("Encaps, Decaps with parsed keys") { parsed(ek, m, dk, one("c"), one("K")) }
         inter.check("Decaps: KBar = J(z || c)") { diff("KBar", shake256(z + unhex(one("c")), 32), one("KBar")) }
         report.set("CCTV", "intermediate ML-KEM-512, ML-KEM-1024").na("parameter set not implemented", 2)
 
@@ -281,6 +312,7 @@ class MlKemFullVectorsTest {
                 when {
                     MlKem768.isValidEncapsulationKey(badEk) -> "isValidEncapsulationKey accepted it"
                     !rejects { MlKem768.encapsulate(badEk, zeros32) } -> "encapsulate accepted it"
+                    !rejects { MlKem768.EncapsulationKey.fromBytes(badEk) } -> "EncapsulationKey.fromBytes accepted it"
                     else -> null
                 }
             }
@@ -293,7 +325,10 @@ class MlKemFullVectorsTest {
 
         val strcmp = report.set("CCTV", "strcmp ML-KEM-768")
         for ((i, rec) in records("${Corpus.CCTV}/ML-KEM/strcmp/ML-KEM-768.txt").withIndex()) {
-            strcmp.check("#$i") { diff("K", MlKem768.decapsulate(unhex(rec.getValue("dk")), unhex(rec.getValue("c"))), rec.getValue("K")) }
+            strcmp.check("#$i") {
+                diff("K", MlKem768.decapsulate(unhex(rec.getValue("dk")), unhex(rec.getValue("c"))), rec.getValue("K"))
+                    ?: diff("K (parsed key)", MlKem768.decapsulate(MlKem768.DecapsulationKey.fromBytes(unhex(rec.getValue("dk"))), unhex(rec.getValue("c"))), rec.getValue("K"))
+            }
         }
 
         // The unlucky rho is in ek, so Encaps (which samples A from ek's rho) still meets it.
@@ -304,6 +339,7 @@ class MlKemFullVectorsTest {
                 diff("c", e2x.ciphertext, rec.getValue("c"))
                     ?: diff("K", e2x.sharedSecret, rec.getValue("K"))
                     ?: diff("Decaps K", MlKem768.decapsulate(unhex(rec.getValue("dk")), unhex(rec.getValue("c"))), rec.getValue("K"))
+                    ?: parsed(unhex(rec.getValue("ek")), unhex(rec.getValue("m")), unhex(rec.getValue("dk")), rec.getValue("c"), rec.getValue("K"))
             }
             unlucky.na("#$i KeyGen ek, dk from d: FIPS 203 ipd vector (G(d) without k)", 1)
         }
@@ -318,6 +354,7 @@ class MlKemFullVectorsTest {
         val goAcc = report.set("Go crypto/mlkem", "TestAccumulated ML-KEM-768 (final FIPS 203)")
         goAcc.check("100 tests") { diff("hash", goAccumulated(100), "1114b1b6699ed191734fa339376afa7e285c9e6acf6ff0177d346696ce564415") }
         goAcc.check("10 000 tests") { diff("hash", goAccumulated(10_000), "8a518cc63da366322a8e7a818c7a0d63483cb3528d34a4cf42f35d5ad73f22fc") }
+        goAcc.check("10 000 tests, parsed keys") { diff("hash", goAccumulated(10_000, parsedKeys = true), "8a518cc63da366322a8e7a818c7a0d63483cb3528d34a4cf42f35d5ad73f22fc") }
         if (Corpus.long) {
             goAcc.check("1 000 000 tests") { diff("hash", goAccumulated(1_000_000), "424bf8f0e8ae99b78d788a6e2e8e9cdaf9773fc0c08a6f433507cb559edfd0f0") }
         } else {
@@ -346,7 +383,10 @@ class MlKemFullVectorsTest {
      * Go's accumulated test: a seed (d || z), m and an invalid ct drawn from one SHAKE128 stream,
      * and ek, ct, K and the implicit-rejection K written to another, which yields 32 bytes.
      */
-    private fun goAccumulated(count: Int): ByteArray {
+    private fun goAccumulated(
+        count: Int,
+        parsedKeys: Boolean = false,
+    ): ByteArray {
         val rng = Shake.shake128()
         val acc = Shake.shake128()
         val seed = ByteArray(64)
@@ -354,6 +394,19 @@ class MlKemFullVectorsTest {
         val badCt = ByteArray(MlKem768.CIPHERTEXT_SIZE)
         repeat(count) { i ->
             rng.squeeze(seed)
+            if (parsedKeys) {
+                // One key from the seed for both calls, as a long-lived key would be used.
+                val key = MlKem768.decapsulationKeyFromSeed(seed)
+                acc.update(key.encapsulationKey.toByteArray())
+                rng.squeeze(m)
+                val e = MlKem768.encapsulate(key.encapsulationKey, m)
+                acc.update(e.ciphertext).update(e.sharedSecret)
+                check(MlKem768.decapsulate(key, e.ciphertext).contentEquals(e.sharedSecret)) { "test $i: Decaps(dk, ct) != Encaps K" }
+                rng.squeeze(badCt)
+                acc.update(MlKem768.decapsulate(key, badCt))
+                key.wipe()
+                return@repeat
+            }
             val kp = MlKem768.keyPairFromSeed(seed)
             acc.update(kp.encapsulationKey)
             rng.squeeze(m)

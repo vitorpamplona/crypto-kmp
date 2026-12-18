@@ -217,6 +217,58 @@ class HpkeTest {
         }
     }
 
+    /** draft-ietf-hpke-pq's X-Wing vectors through the parsed-key entry points. */
+    @Test
+    fun hpkePqXWingVectorsWithParsedKeys() {
+        for (row in HPKE_BASE_XWING_VECTORS) {
+            val p = row.split("|")
+            val kdf = HpkeKdf.entries.first { it.id == p[0].toInt() }
+            val aead = HpkeAead.entries.first { it.id == p[1].toInt() }
+            val hpke = Hpke(HpkeKem.XWING, kdf, aead)
+            val (skR, pkR) = hpke.deriveKeyPair(p[2].hexToByteArray())
+            val privateKey = XWing.PrivateKey.fromBytes(skR)
+            val publicKey = XWing.PublicKey.fromBytes(pkR)
+            val info = p[8].hexToByteArray()
+            val (enc, sender) = hpke.setupSender(publicKey, info, p[5].hexToByteArray())
+            assertBytes(p[6], enc, "$kdf $aead enc")
+            val receiver = hpke.setupReceiver(enc, privateKey, info)
+            val aad = p[9].hexToByteArray()
+            val pt = p[10].hexToByteArray()
+            assertEquals(p[11], sender.seal(aad, pt).toHexKey(), "$kdf $aead ct")
+            assertContentEquals(pt, receiver.open(aad, p[11].hexToByteArray()), "$kdf $aead open")
+            assertContentEquals(pt, hpke.open(enc, privateKey, info, aad, p[11].hexToByteArray()), "$kdf $aead single-shot open")
+            val context = p[12].hexToByteArray()
+            val length = p[13].toInt()
+            assertEquals(p[14], receiver.export(context, length).toHexKey(), "$kdf $aead receiver export")
+        }
+    }
+
+    @Test
+    fun xWingParsedKeysRoundTrip() {
+        val hpke = Hpke(HpkeKem.XWING, HpkeKdf.HKDF_SHA384, HpkeAead.CHACHA20_POLY1305)
+        val (sk, pk) = hpke.generateKeyPair()
+        val privateKey = XWing.PrivateKey.fromBytes(sk)
+        val publicKey = XWing.PublicKey.fromBytes(pk)
+        val info = "info".encodeToByteArray()
+        repeat(20) { i ->
+            val message = byteArrayOf(i.toByte(), 1, 2)
+            val sealed = hpke.seal(publicKey, info, ByteArray(0), message)
+            assertContentEquals(message, hpke.open(sealed.enc, privateKey, info, ByteArray(0), sealed.ciphertext))
+            assertContentEquals(message, hpke.open(sealed.enc, sk, info, ByteArray(0), sealed.ciphertext))
+            val bytesSealed = hpke.seal(pk, info, ByteArray(0), message)
+            assertContentEquals(message, hpke.openOrNull(bytesSealed.enc, privateKey, info, ByteArray(0), bytesSealed.ciphertext))
+            assertNull(hpke.openOrNull(sealed.enc, privateKey, info, byteArrayOf(1), sealed.ciphertext))
+        }
+        assertFailsWith<IllegalArgumentException> { hpke.setupReceiver(ByteArray(1119), privateKey, info) }
+        // Only the X-Wing suite takes X-Wing keys.
+        val x25519 = Hpke(HpkeKem.DHKEM_X25519_HKDF_SHA256, HpkeKdf.HKDF_SHA256, HpkeAead.AES_128_GCM)
+        assertFailsWith<IllegalArgumentException> { x25519.seal(publicKey, info, ByteArray(0), byteArrayOf(1)) }
+        assertFailsWith<IllegalArgumentException> { x25519.setupReceiver(ByteArray(32), privateKey, info) }
+        privateKey.close()
+        val sealed = hpke.seal(publicKey, info, ByteArray(0), byteArrayOf(1))
+        assertFailsWith<IllegalStateException> { hpke.open(sealed.enc, privateKey, info, ByteArray(0), sealed.ciphertext) }
+    }
+
     /**
      * Marmot's suite, X-Wing + HKDF-SHA384 + ChaCha20Poly1305, which has no published vector:
      * scripts/pq/hpke_derive.py computed its key schedule with Python's cryptography (OpenSSL)
