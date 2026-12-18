@@ -20,6 +20,7 @@
  */
 package com.vitorpamplona.crypto.xwing
 
+import com.vitorpamplona.crypto.PlatformKeySlot
 import com.vitorpamplona.crypto.curve25519.X25519
 import com.vitorpamplona.crypto.mlkem.MlKem768
 import com.vitorpamplona.crypto.random.RandomInstance
@@ -186,7 +187,7 @@ public object XWing {
             val ctM = ciphertext.copyOfRange(0, MlKem768.CIPHERTEXT_SIZE)
             val ctX = ciphertext.copyOfRange(MlKem768.CIPHERTEXT_SIZE, CIPHERTEXT_SIZE)
             ssM = MlKem768.decapsulate(privateKey.mlKem, ctM)
-            ssX = X25519.dhUnchecked(skX, ctX)
+            ssX = X25519.dhUnchecked(privateKey.x25519Platform, skX, ctX)
             return combiner(ssM, ssX, ctX, privateKey.publicKey.x25519)
         } finally {
             ssM.fill(0)
@@ -206,6 +207,11 @@ public object XWing {
     ) {
         /** The 1,216-byte encoding, ML-KEM-768 encapsulation key || X25519 public key. */
         public fun toByteArray(): ByteArray = mlKem.toByteArray() + x25519
+
+        /** Equal to another public key with the same encoding (public data: not constant time). */
+        override fun equals(other: Any?): Boolean = other is PublicKey && other.mlKem == mlKem && other.x25519.contentEquals(x25519)
+
+        override fun hashCode(): Int = 31 * mlKem.hashCode() + x25519.contentHashCode()
 
         override fun toString(): String = "XWing.PublicKey(<$PUBLIC_KEY_SIZE bytes>)"
 
@@ -229,12 +235,13 @@ public object XWing {
      * key that SHAKE256 of the 32-byte seed gives, and the [publicKey], made once so that each
      * [decapsulate] skips the expansion (a third of the byte-array call's time or more). It
      * holds about 16 KiB: 15 polynomials of 256 `Int`s and the 1,184-byte ML-KEM encapsulation
-     * key.
+     * key, 9 of those polynomials (A^T) fewer where the platform's ML-KEM is in use.
      *
      * It holds secrets: [wipe] (or [close], for `use { }`) zeroes the seed, the ML-KEM secret
-     * and the X25519 key, after which [decapsulate] and [toByteArray] throw
+     * and the X25519 key and drops (and, where the providers can, destroys) the platform's key
+     * objects for both halves, after which [decapsulate] and [toByteArray] throw
      * [IllegalStateException]. Decapsulations may run on several threads at once; [wipe] must
-     * not race them.
+     * not race them. Two keys are equal only when they are the same object.
      */
     public class PrivateKey internal constructor(
         private val seed: ByteArray,
@@ -244,6 +251,9 @@ public object XWing {
         public val publicKey: PublicKey,
     ) : AutoCloseable {
         private var wiped = false
+
+        /** The platform X25519's own key object for the X25519 half, made on first use. */
+        internal val x25519Platform = PlatformKeySlot()
 
         internal fun liveX25519(): ByteArray {
             check(!wiped) { "X-Wing private key was wiped" }
@@ -262,6 +272,7 @@ public object XWing {
             seed.fill(0)
             mlKem.wipe()
             x25519Private.fill(0)
+            x25519Platform.clear()
         }
 
         /** [wipe]. */

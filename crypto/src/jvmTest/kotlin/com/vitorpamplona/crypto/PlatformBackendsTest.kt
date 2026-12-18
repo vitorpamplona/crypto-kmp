@@ -142,6 +142,36 @@ class PlatformBackendsTest {
     }
 
     @Test
+    fun anErrorWhileCheckingAProviderGivesNoBackend() {
+        // A StackOverflowError (or an OutOfMemoryError) while a provider loads must leave the
+        // Kotlin code in use, not fail the backend's class initialization for good.
+        val throwing =
+            object : Provider("Throwing", "1", "errors on every lookup") {
+                override fun getService(
+                    type: String,
+                    algorithm: String,
+                ): Service = throw StackOverflowError("from the provider")
+            }
+        assertNull(JcaMlKem768.forProvider(throwing))
+        assertNull(JcaMlDsa44.forProvider(throwing))
+        assertNull(JcaX25519.forProvider(throwing))
+    }
+
+    @Test
+    fun openJdkRunsFips203sKeyChecksItself() {
+        if (!jdkHasPostQuantum) return
+        // So the byte-array calls hand it keys unchecked (MlKem768Backend.checksKeys).
+        assertTrue(assertNotNull(JcaMlKem768.forProvider(Security.getProvider("SunJCE"))).checksKeys)
+        assertTrue(assertNotNull(JcaMlKem768.forProvider(Broken())).checksKeys)
+    }
+
+    @Test
+    fun sunEcTakesDerX25519Keys() {
+        // Conscrypt takes raw keys; SunEC refuses them, so its backend uses RFC 8410's DER.
+        assertFalse(assertNotNull(JcaX25519.forProvider(Security.getProvider("SunEC"))).raw)
+    }
+
+    @Test
     fun anOperationThatDisagreesWithKotlinIsLeftToKotlin() {
         if (!jdkHasPostQuantum) return
         val broken = Broken()

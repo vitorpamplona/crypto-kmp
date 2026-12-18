@@ -77,8 +77,8 @@ public object MlKem768 {
 
     /**
      * ML-KEM.KeyGen_internal(d, z) for the 64-byte [seed] = d || z, as a [DecapsulationKey]
-     * ready for many decapsulations: the A that key generation expands is kept, so nothing is
-     * parsed or expanded again.
+     * ready for many decapsulations: the A that key generation expands is kept (unless a
+     * platform backend is in use, which needs none), so nothing is parsed or expanded again.
      */
     public fun decapsulationKeyFromSeed(seed: ByteArray): DecapsulationKey = keyGen(seed)
 
@@ -120,8 +120,10 @@ public object MlKem768 {
 
             // The key holds what decoding its bytes would give: t-hat and s-hat are read back
             // from their encodings, so this key and a parsed one compute with the same values.
-            // A^T[i][j] = A[j][i]: the same polynomials, read the other way.
-            val at = Array(K) { i -> Array(K) { j -> a[j][i] } }
+            // A^T[i][j] = A[j][i]: the same polynomials, read the other way. Where a platform
+            // backend is in use it does the work, so A^T (9 KiB) is not kept: the Kotlin code
+            // expands it again only if it ever runs with this key.
+            val at = if (platformMlKem768 != null) null else Array(K) { i -> Array(K) { j -> a[j][i] } }
             val encapsulationKey = EncapsulationKey(ek, decodeT(ek), at, sha3256(ek), valid = true)
             val sBytes = ByteArray(POLYVEC_BYTES)
             try {
@@ -170,6 +172,12 @@ public object MlKem768 {
         randomness: ByteArray,
     ): MlKemEncapsulation {
         require(randomness.size == ENCAPSULATION_RANDOMNESS_SIZE) { "ML-KEM randomness must be 32 bytes" }
+        // A backend that runs §7.2 itself takes the bytes unchecked, and refuses an invalid key:
+        // fromBytes then throws, as it does for a key of the wrong size.
+        platformMlKem768?.takeIf { it.checksKeys }?.let { backend ->
+            if (encapsulationKey.size == ENCAPSULATION_KEY_SIZE) backend.encapsulate(encapsulationKey, randomness)?.let { return it }
+            return encapsulateKotlin(EncapsulationKey.fromBytes(encapsulationKey), randomness)
+        }
         return encapsulate(EncapsulationKey.fromBytes(encapsulationKey), randomness)
     }
 
@@ -199,6 +207,14 @@ public object MlKem768 {
             val handle = encapsulationKey.platform.get(backend) { backend.encapsulationKey(encapsulationKey.encoded) }
             if (handle != null) backend.encapsulate(handle, randomness)?.let { return it }
         }
+        return encapsulateKotlin(encapsulationKey, randomness)
+    }
+
+    /** Encaps_internal on the Kotlin code, for a valid key and a 32-byte [randomness]. */
+    private fun encapsulateKotlin(
+        encapsulationKey: EncapsulationKey,
+        randomness: ByteArray,
+    ): MlKemEncapsulation {
         // (K, r) = G(m || H(ek)), hashed in pieces: no copy of m to wipe.
         val g = sha3(SHA3_512_RATE, 64, randomness, encapsulationKey.hash)
         val r = g.copyOfRange(32, 64)
@@ -221,10 +237,11 @@ public object MlKem768 {
         ciphertext: ByteArray,
     ): ByteArray {
         require(ciphertext.size == CIPHERTEXT_SIZE) { "ML-KEM-768 ciphertext must be 1088 bytes" }
-        // A platform backend parses the bytes itself; an invalid key falls through to fromBytes,
-        // which throws.
+        // A platform backend parses the bytes itself, after the §7.3 hash check unless it runs
+        // that check too; an invalid key falls through to fromBytes, which throws.
         platformMlKem768?.let { backend ->
-            if (isValidDecapsulationKey(decapsulationKey)) backend.decapsulate(decapsulationKey, ciphertext)?.let { return it }
+            val take = if (backend.checksKeys) decapsulationKey.size == DECAPSULATION_KEY_SIZE else isValidDecapsulationKey(decapsulationKey)
+            if (take) backend.decapsulate(decapsulationKey, ciphertext)?.let { return it }
         }
         val key = DecapsulationKey.fromBytes(decapsulationKey)
         try {
@@ -370,11 +387,27 @@ public object MlKem768 {
         /** The platform backend's own key object, made from [encoded] on first use. */
         internal val platform = PlatformKeySlot()
 
+        /**
+         * Whether this key passes FIPS 203 §7.2's modulus check, so that [encapsulate] takes it.
+         * Always true for one from [fromBytes] or key generation; a [DecapsulationKey.fromBytes]'s
+         * embedded key can fail it (decapsulation does not check ek), and [encapsulate] then
+         * throws [IllegalArgumentException].
+         */
+        public val isValid: Boolean get() = valid
+
         /** The 1,184-byte encoding, a copy. */
         public fun toByteArray(): ByteArray = encoded.copyOf()
 
-        /** H(ek) = SHA3-256 of the encoding, a copy. */
+        /**
+         * H(ek), FIPS 203's hash of the encapsulation key (SHA3-256 of the encoding): the 32
+         * bytes a decapsulation key embeds after ek. A copy.
+         */
         public fun hash(): ByteArray = hash.copyOf()
+
+        /** Equal to another encapsulation key with the same encoding (public data: not constant time). */
+        override fun equals(other: Any?): Boolean = other is EncapsulationKey && other.encoded.contentEquals(encoded)
+
+        override fun hashCode(): Int = encoded.contentHashCode()
 
         override fun toString(): String = "MlKem768.EncapsulationKey(<$ENCAPSULATION_KEY_SIZE bytes>)"
 
@@ -403,7 +436,8 @@ public object MlKem768 {
      * It holds secrets: [wipe] (or [close], for `use { }`) zeroes s-hat and z and drops (and,
      * where the provider can, destroys) the provider's key object, after which
      * [decapsulate] and [toByteArray] throw [IllegalStateException]. Decapsulations may run on
-     * several threads at once; [wipe] must not race them.
+     * several threads at once; [wipe] must not race them. Two keys are equal only when they are
+     * the same object: comparing secrets is left to the caller, in constant time.
      */
     public class DecapsulationKey internal constructor(
         private val sHat: Array<IntArray>,

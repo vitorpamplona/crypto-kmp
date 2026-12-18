@@ -98,8 +98,9 @@ generation, an ML-DSA context string and Java 17 (whose 17.0.21 backport is slow
 Kotlin code.
 X-Wing's ML-KEM half, and through it HPKE's X-Wing suite, runs on the same. X25519 calls Android's
 Conscrypt (BoringSSL) where the device has it, never OpenJDK's, which is slower than the Kotlin
-ladder. Each operation is checked against the Kotlin output once, at first use, and any call the
-provider throws on runs the Kotlin code, so the bytes and exceptions are the same everywhere.
+ladder. Each operation is checked once, at first use, against the Kotlin code's output for fixed
+inputs (stored, so the check runs no Kotlin ML-KEM or ML-DSA), and any call the provider throws
+on runs the Kotlin code, so the bytes and exceptions are the same everywhere.
 
 On the web everything but the random numbers is Kotlin: Web Crypto's digests and ciphers are
 async-only (they return a `Promise`), so they can't sit behind this synchronous API. Kotlin/JS has
@@ -185,6 +186,9 @@ val box = hpke.seal(xWing.publicKey, info, aad, plaintext)
 val letter = hpke.open(box.enc, xWing, info, aad, box.ciphertext)
 val dsa = MlDsa44.PrivateKey.fromBytes(MlDsa44.generateKeyPair().privateKey)
 val pqSignature = MlDsa44.sign(dsa, message)
+// Parsed public keys are equal when their encodings are (usable as map keys); secret ones only
+// to themselves.
+check(encapsulationKey == MlKem768.EncapsulationKey.fromBytes(kem.encapsulationKey))
 ```
 
 Every platform accepts and rejects the same inputs, with the same exceptions:

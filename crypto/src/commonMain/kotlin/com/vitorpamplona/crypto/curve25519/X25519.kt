@@ -20,6 +20,7 @@
  */
 package com.vitorpamplona.crypto.curve25519
 
+import com.vitorpamplona.crypto.PlatformKeySlot
 import com.vitorpamplona.crypto.equalsConstantTime
 import com.vitorpamplona.crypto.random.RandomInstance
 
@@ -37,8 +38,8 @@ import com.vitorpamplona.crypto.random.RandomInstance
  * The shared secret is a pure-Kotlin Montgomery ladder, with TweetNaCl's
  * structure over [Curve25519Field]'s ref10-style radix-2^25.5 field, except on
  * an Android whose platform provider has X25519 (BoringSSL, through JCA's XDH
- * with RFC 8410-encoded keys), which runs once it has matched the ladder on
- * fixed vectors. A JVM keeps the ladder: OpenJDK's XDH is pure Java and slower.
+ * with raw or RFC 8410-encoded keys), which runs once it has matched the ladder
+ * on fixed vectors. A JVM keeps the ladder: OpenJDK's XDH is pure Java and slower.
  * Public keys come from Ed25519's fixed-base multiplication everywhere.
  * `dh()` rejects an all-zero shared secret per RFC 7748 §6.1. The ladder relies
  * on branch-free, mask-based selection but, being pure Kotlin, carries no
@@ -100,6 +101,24 @@ public object X25519 {
         require(privateKey.size == KEY_LENGTH) { "Private key must be 32 bytes" }
         require(publicKey.size == KEY_LENGTH) { "Public key must be 32 bytes" }
         return platformX25519?.scalarMult(privateKey, publicKey) ?: scalarmult(privateKey, publicKey)
+    }
+
+    /**
+     * [dhUnchecked] for a private key used many times (X-Wing's prepared key): the platform
+     * backend's parsed key is kept in [slot], made on first use, so it is not imported again.
+     */
+    internal fun dhUnchecked(
+        slot: PlatformKeySlot,
+        privateKey: ByteArray,
+        publicKey: ByteArray,
+    ): ByteArray {
+        require(privateKey.size == KEY_LENGTH) { "Private key must be 32 bytes" }
+        require(publicKey.size == KEY_LENGTH) { "Public key must be 32 bytes" }
+        platformX25519?.let { backend ->
+            val handle = slot.get(backend) { backend.privateKey(privateKey) }
+            if (handle != null) backend.scalarMult(handle, publicKey)?.let { return it }
+        }
+        return scalarmult(privateKey, publicKey)
     }
 
     /**

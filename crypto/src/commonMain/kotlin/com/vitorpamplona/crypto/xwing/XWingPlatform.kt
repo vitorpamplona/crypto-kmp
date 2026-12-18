@@ -24,6 +24,7 @@ import com.vitorpamplona.crypto.curve25519.X25519
 import com.vitorpamplona.crypto.mlkem.MlKem768
 import com.vitorpamplona.crypto.mlkem.platformMlKem768
 import com.vitorpamplona.crypto.sha3.Shake
+import com.vitorpamplona.crypto.useOnce
 
 /**
  * X-Wing's key expansion and decapsulation with its ML-KEM half on the platform's ML-KEM
@@ -63,8 +64,8 @@ internal object XWingPlatform {
         var ssX = ByteArray(0)
         try {
             expand(privateKey, seed, skX)
-            val dkM = backend.decapsulationKeyFromSeed(seed) ?: return null
-            ssM = backend.decapsulate(dkM, ciphertext.copyOfRange(0, MlKem768.CIPHERTEXT_SIZE)) ?: return null
+            // The provider's key, made for this call, is destroyed with the seed it came from.
+            ssM = backend.decapsulationKeyFromSeed(seed).useOnce { backend.decapsulate(it, ciphertext.copyOfRange(0, MlKem768.CIPHERTEXT_SIZE)) } ?: return null
             val ctX = ciphertext.copyOfRange(MlKem768.CIPHERTEXT_SIZE, XWing.CIPHERTEXT_SIZE)
             ssX = X25519.dhUnchecked(skX, ctX)
             return XWing.combiner(ssM, ssX, ctX, X25519.publicFromPrivate(skX))

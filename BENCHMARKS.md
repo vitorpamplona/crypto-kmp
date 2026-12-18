@@ -465,6 +465,50 @@ The Kotlin code wins deterministic signing of this message but loses hedged sign
 That points to cheaper rejection rounds on JCA, which this message needs few of. So signing stays
 on JCA and only verification of a parsed key moved to the Kotlin code.
 
+### Platform keys after the audit of #26
+
+The audit's fixes (destroying the imported JCA keys, one key per slot, the cached
+`KEM.Decapsulator`, lazily parsed ML-DSA keys, Conscrypt's raw X25519 keys, startup checks
+against stored answers) were timed against caae51a in one JVM, the two builds loaded side by
+side and interleaved: medians of nine rounds, in µs. A scratch harness, not in the repo; run on
+2026-12-17 from 22:51 to 22:57 UTC with the crypto lane held, the 1-minute load 1.1-1.3 at every
+start and end. Only the rows that moved are shown: encapsulation, signing and verification with
+a valid signature stayed within 0.98-1.03×.
+
+| Operation | JBR 25 before | JBR 25 after | OpenJDK 21 before | OpenJDK 21 after |
+|---|---:|---:|---:|---:|
+| ML-KEM-768 decapsulate, bytes (JCA) | 44.9 | 41.5 (0.93×) | 44.7 | 41.0 (0.92×) |
+| ML-KEM-768 decapsulate, prepared (JCA) | 38.4 | 34.1 (0.89×) | 37.2 | 34.6 (0.93×) |
+
+| Operation | JBR 25 before | JBR 25 after | Temurin 17 before | Temurin 17 after |
+|---|---:|---:|---:|---:|
+| ML-DSA-44 verify, bytes, signature of the wrong size | 64.6 | 0.05 | 65.2 | 0.05 |
+| ML-DSA-44 verify, bytes, malformed hints | 74.4 | 30.8 (0.41×) | 67.6 | 19.6 (0.29×) |
+| `MlDsa44.PublicKey.fromBytes` | 64.1 | 0.32 | 66.6 | 0.33 |
+| `MlDsa44.PrivateKey.fromBytes` | 85.0 | 3.35 | 81.0 | 3.58 |
+
+The ML-DSA key parses are cheap now because the work moved to the first Kotlin call on the
+key; a key the platform serves never does it, and a signature rejected before the matrix is
+needed (bad hints) no longer pays for expanding A. With Conscrypt 2.10.0 (the OpenJDK uber jar)
+registered on JBR 25, X25519 takes raw keys and X-Wing keeps a parsed X25519 key:
+
+| Operation | Before | After |
+|---|---:|---:|
+| X25519 (Conscrypt selected) | 49.2 | 35.4 (0.72×) |
+| X-Wing decapsulate, prepared (Conscrypt X25519) | 92.3 | 71.2 (0.77×) |
+| ML-DSA-44 verify, prepared (was Conscrypt, now Kotlin off Android) | 46.9 | 34.6 (0.74×) |
+
+The first use of each primitive in a fresh JVM checks its provider. Median of five JVMs, in ms,
+Conscrypt registered (ML-KEM on Java 17 finds no backend, so its time is the provider scan):
+
+| First use | JBR 25 before | JBR 25 after | OpenJDK 21 before | OpenJDK 21 after | Temurin 17 before | Temurin 17 after |
+|---|---:|---:|---:|---:|---:|---:|
+| ML-KEM-768 | 91.9 | 76.9 | 103 | 89.5 | 35.6 | 36.4 |
+| ML-DSA-44 | 40.1 | 25.3 | 35.8 | 22.0 | 31.7 | 8.6 |
+| X25519 | 16.9 | 5.9 | 17.2 | 6.1 | 17.3 | 6.8 |
+
+Android and Apple were not measured.
+
 ### Android and Apple: not measured
 
 There is no device here, and Microbenchmark refuses an emulator. `:benchmark-android` has every
