@@ -86,8 +86,9 @@ public object MlKem768 {
         require(seed.size == SEED_SIZE) { "ML-KEM seed must be 64 bytes" }
         val d = seed.copyOfRange(0, 32)
         val s = Array(K) { IntArray(N) }
-        val e = Array(K) { IntArray(N) }
+        val e = IntArray(N)
         val t = IntArray(N)
+        val noise = ByteArray(MlKemPoly.NOISE_BYTES)
         var g = ByteArray(0)
         var sigma = ByteArray(0)
         try {
@@ -97,16 +98,20 @@ public object MlKem768 {
             sigma = g.copyOfRange(32, 64)
 
             val a = matrix(rho, transposed = false)
-            for (i in 0 until K) MlKemPoly.getNoiseEta2(s[i], sigma, i)
-            for (i in 0 until K) MlKemPoly.getNoiseEta2(e[i], sigma, K + i)
-            for (i in 0 until K) MlKemPoly.ntt(s[i])
-            for (i in 0 until K) MlKemPoly.ntt(e[i])
+            for (i in 0 until K) {
+                MlKemPoly.getNoiseEta2(s[i], sigma, i, noise)
+                MlKemPoly.ntt(s[i])
+            }
 
+            // One polynomial for the three e[i], each sampled where it is added: PRF calls are
+            // independent of their order.
             val ek = ByteArray(ENCAPSULATION_KEY_SIZE)
             for (i in 0 until K) {
+                MlKemPoly.getNoiseEta2(e, sigma, K + i, noise)
+                MlKemPoly.ntt(e)
                 MlKemPoly.vecBaseMulAcc(t, a[i], s)
                 MlKemPoly.toMont(t)
-                MlKemPoly.add(t, e[i])
+                MlKemPoly.add(t, e)
                 MlKemPoly.reduce(t)
                 MlKemPoly.toBytes(ek, i * POLY_BYTES, t)
             }
@@ -126,8 +131,9 @@ public object MlKem768 {
             }
         } finally {
             for (p in s) p.fill(0)
-            for (p in e) p.fill(0)
+            e.fill(0)
             t.fill(0)
+            noise.fill(0)
             sigma.fill(0)
             d.fill(0)
             g.fill(0)
@@ -449,76 +455,88 @@ public object MlKem768 {
         }
     }
 
-    /** A[i][j] = SampleNTT(rho || j || i); transposed swaps the two index bytes. */
+    /** A[i][j] = SampleNTT(rho || j || i); transposed swaps the two index bytes. One buffer for all nine. */
     private fun matrix(
         rho: ByteArray,
         transposed: Boolean,
-    ): Array<Array<IntArray>> =
-        Array(K) { i ->
+    ): Array<Array<IntArray>> {
+        val buf = ByteArray(MlKemPoly.XOF_BLOCK_BYTES)
+        return Array(K) { i ->
             Array(K) { j ->
-                IntArray(N).also { if (transposed) MlKemPoly.sampleNtt(it, rho, i, j) else MlKemPoly.sampleNtt(it, rho, j, i) }
+                IntArray(N).also { if (transposed) MlKemPoly.sampleNtt(it, rho, i, j, buf) else MlKemPoly.sampleNtt(it, rho, j, i, buf) }
             }
         }
+    }
 
-    /** K-PKE.Encrypt with ek's t-hat and A^T already decoded and expanded. */
+    /**
+     * K-PKE.Encrypt with ek's t-hat and A^T already decoded and expanded. Each row of u is
+     * finished and compressed before the next, so one polynomial holds it, and one more holds
+     * each noise term and then the message where it is added: five polynomials and one PRF buffer
+     * for the whole call, where it made twelve polynomials and seven buffers: on Node.js each
+     * array over 64 bytes costs 1-2 µs to allocate in a loop of them.
+     */
     private fun encrypt(
         t: Array<IntArray>,
         at: Array<Array<IntArray>>,
         m: ByteArray,
         coins: ByteArray,
     ): ByteArray {
-        val k = IntArray(N)
         val sp = Array(K) { IntArray(N) }
-        val ep = Array(K) { IntArray(N) }
-        val epp = IntArray(N)
-        val b = Array(K) { IntArray(N) }
-        val v = IntArray(N)
+        val acc = IntArray(N)
+        val e = IntArray(N)
+        val noise = ByteArray(MlKemPoly.NOISE_BYTES)
         try {
-            MlKemPoly.fromMsg(k, m)
-            for (i in 0 until K) MlKemPoly.getNoiseEta2(sp[i], coins, i)
-            for (i in 0 until K) MlKemPoly.getNoiseEta2(ep[i], coins, K + i)
-            MlKemPoly.getNoiseEta2(epp, coins, 2 * K)
-            for (i in 0 until K) MlKemPoly.ntt(sp[i])
-
-            for (i in 0 until K) MlKemPoly.vecBaseMulAcc(b[i], at[i], sp)
-            MlKemPoly.vecBaseMulAcc(v, t, sp)
-
-            for (i in 0 until K) MlKemPoly.invNttToMont(b[i])
-            MlKemPoly.invNttToMont(v)
-
-            for (i in 0 until K) MlKemPoly.add(b[i], ep[i])
-            MlKemPoly.add(v, epp)
-            MlKemPoly.add(v, k)
-            for (i in 0 until K) MlKemPoly.reduce(b[i])
-            MlKemPoly.reduce(v)
+            for (i in 0 until K) {
+                MlKemPoly.getNoiseEta2(sp[i], coins, i, noise)
+                MlKemPoly.ntt(sp[i])
+            }
 
             val ct = ByteArray(CIPHERTEXT_SIZE)
-            for (i in 0 until K) MlKemPoly.compress10(ct, i * 320, b[i])
-            MlKemPoly.compress4(ct, POLYVEC_COMPRESSED_BYTES, v)
+            // u[i] = NTT^-1(A^T[i] * r) + e1[i]
+            for (i in 0 until K) {
+                MlKemPoly.vecBaseMulAcc(acc, at[i], sp)
+                MlKemPoly.invNttToMont(acc)
+                MlKemPoly.getNoiseEta2(e, coins, K + i, noise)
+                MlKemPoly.add(acc, e)
+                MlKemPoly.reduce(acc)
+                MlKemPoly.compress10(ct, i * 320, acc)
+            }
+
+            // v = NTT^-1(t * r) + e2 + Decompress_1(m)
+            MlKemPoly.vecBaseMulAcc(acc, t, sp)
+            MlKemPoly.invNttToMont(acc)
+            MlKemPoly.getNoiseEta2(e, coins, 2 * K, noise)
+            MlKemPoly.add(acc, e)
+            MlKemPoly.fromMsg(e, m)
+            MlKemPoly.add(acc, e)
+            MlKemPoly.reduce(acc)
+            MlKemPoly.compress4(ct, POLYVEC_COMPRESSED_BYTES, acc)
             return ct
         } finally {
             for (p in sp) p.fill(0)
-            for (p in ep) p.fill(0)
-            for (p in b) p.fill(0)
-            epp.fill(0)
-            k.fill(0)
-            v.fill(0)
+            acc.fill(0)
+            e.fill(0)
+            noise.fill(0)
         }
     }
 
-    /** K-PKE.Decrypt(dk_PKE, c) with dk_PKE's s-hat already decoded. */
+    /**
+     * K-PKE.Decrypt(dk_PKE, c) with dk_PKE's s-hat already decoded. u[0], public like all of u,
+     * holds v once the product is taken: four polynomials, not five. The product goes through
+     * [MlKemPoly.vecBaseMulAcc] rather than a row at a time: a second caller of its inner
+     * multiply-add made Binaryen keep that out of line, and ML-KEM 10-30% slower on Wasm.
+     */
     private fun decrypt(
         s: Array<IntArray>,
         ct: ByteArray,
     ): ByteArray {
-        val b = Array(K) { IntArray(N).also { p -> MlKemPoly.decompress10(p, ct, it * 320) } }
-        val v = IntArray(N)
-        MlKemPoly.decompress4(v, ct, POLYVEC_COMPRESSED_BYTES)
-
-        for (i in 0 until K) MlKemPoly.ntt(b[i])
+        val u = Array(K) { IntArray(N).also { p -> MlKemPoly.decompress10(p, ct, it * 320) } }
+        for (i in 0 until K) MlKemPoly.ntt(u[i])
         val mp = IntArray(N)
-        MlKemPoly.vecBaseMulAcc(mp, s, b)
+        MlKemPoly.vecBaseMulAcc(mp, s, u)
         MlKemPoly.invNttToMont(mp)
+        val v = u[0]
+        MlKemPoly.decompress4(v, ct, POLYVEC_COMPRESSED_BYTES)
         MlKemPoly.sub(mp, v, mp)
         MlKemPoly.reduce(mp)
 

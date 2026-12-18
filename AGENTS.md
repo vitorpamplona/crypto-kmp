@@ -77,7 +77,12 @@ anything else) can hash, MAC and encrypt without pulling in a Nostr library.
   `Int` product takes `mulHi` (ML-KEM's compression), and a Montgomery product of `Int`s
   `montgomeryMul` (ML-DSA): the native 64-bit form off JS, four or eight `Math.imul`s and no
   `Long` on it. A hot loop on JS keeps to `Int` (Keccak's 32-bit lanes, the bit packers'
-  accumulators): every emulated `Long` operation allocates there.
+  accumulators): every emulated `Long` operation allocates there. On Node.js an `IntArray` or
+  `ByteArray` over 64 bytes costs 1-2 µs to allocate (its backing store lives outside V8's
+  heap), so a hot operation allocates its polynomials and buffers once per call, not once per
+  use (`Keccak32` keeps its state in arrays of at most 16 `Int`s). Check Wasm too when you
+  reshape one: a second caller of a small helper can stop Binaryen inlining it, as one did to
+  ML-KEM's base multiply (10-30% on Wasm).
 - **Prefer the platform's implementation** where it is fast and present (JCA, CommonCrypto), and
   keep a pure-Kotlin one for the targets without it. "Fast" is measured, not assumed: Java 17's
   SunJCE ChaCha20-Poly1305 is slower than the Kotlin one, so `JcaChaCha20Poly1305` takes a named

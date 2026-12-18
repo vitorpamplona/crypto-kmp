@@ -298,22 +298,27 @@ internal object MlKemPoly {
         off: Int,
         a: IntArray,
     ) {
-        val t = IntArray(4)
         for (j in 0 until N / 4) {
-            for (k in 0 until 4) {
-                val u = csubToPositive(a[4 * j + k])
-                // ((u << 10) + q/2) / q, by the high half of a 64-bit product (no division on a
-                // secret): d0 < 2^22 and 1290167 < 2^21, so the product is non-negative.
-                val d0 = (u shl 10) + 1665
-                t[k] = mulHi(d0, 1290167) and 0x3FF
-            }
+            val t0 = compress10(a[4 * j])
+            val t1 = compress10(a[4 * j + 1])
+            val t2 = compress10(a[4 * j + 2])
+            val t3 = compress10(a[4 * j + 3])
             val o = off + 5 * j
-            out[o] = t[0].toByte()
-            out[o + 1] = ((t[0] ushr 8) or (t[1] shl 2)).toByte()
-            out[o + 2] = ((t[1] ushr 6) or (t[2] shl 4)).toByte()
-            out[o + 3] = ((t[2] ushr 4) or (t[3] shl 6)).toByte()
-            out[o + 4] = (t[3] ushr 2).toByte()
+            out[o] = t0.toByte()
+            out[o + 1] = ((t0 ushr 8) or (t1 shl 2)).toByte()
+            out[o + 2] = ((t1 ushr 6) or (t2 shl 4)).toByte()
+            out[o + 3] = ((t2 ushr 4) or (t3 shl 6)).toByte()
+            out[o + 4] = (t3 ushr 2).toByte()
         }
+    }
+
+    /** Compress_10 of one coefficient: ((x << 10) + q/2) / q mod 1024. */
+    private fun compress10(x: Int): Int {
+        val u = csubToPositive(x)
+        // By the high half of a 64-bit product (no division on a secret): d0 < 2^22 and
+        // 1290167 < 2^21, so the product is non-negative.
+        val d0 = (u shl 10) + 1665
+        return mulHi(d0, 1290167) and 0x3FF
     }
 
     fun decompress10(
@@ -360,20 +365,44 @@ internal object MlKemPoly {
         }
     }
 
+    /** The PRF output [cbd2] reads: 2 * eta * N / 8 bytes for eta = 2. */
+    const val NOISE_BYTES = 2 * N / 4
+
+    /** SHAKE128's block, what [sampleNtt] reads at a time. */
+    const val XOF_BLOCK_BYTES = 168
+
     /** PRF_2(s, b) = SHAKE256(s || b, 128) into SamplePolyCBD_2. */
     fun getNoiseEta2(
         r: IntArray,
         seed: ByteArray,
         nonce: Int,
     ) {
-        val prf = Shake.shake256()
-        val buf = ByteArray(2 * N / 4)
+        val buf = ByteArray(NOISE_BYTES)
         try {
-            prf.update(seed).update(nonce).squeeze(buf)
+            getNoiseEta2(r, seed, nonce, buf)
+        } finally {
+            buf.fill(0)
+        }
+    }
+
+    /**
+     * [getNoiseEta2] into the caller's [NOISE_BYTES]-byte [buf], so the several calls of one
+     * operation allocate it once (on Node.js a new array over 64 bytes costs 1-2 µs in a loop of
+     * them). [buf] holds PRF output afterwards: the caller wipes it when done. The sponge, which
+     * held the seed, is still made and wiped per call.
+     */
+    fun getNoiseEta2(
+        r: IntArray,
+        seed: ByteArray,
+        nonce: Int,
+        buf: ByteArray,
+    ) {
+        val prf = Shake.shake256()
+        try {
+            prf.update(seed).update(nonce).squeeze(buf, 0, NOISE_BYTES)
             cbd2(r, buf)
         } finally {
             prf.reset()
-            buf.fill(0)
         }
     }
 
@@ -383,6 +412,15 @@ internal object MlKemPoly {
         rho: ByteArray,
         x: Int,
         y: Int,
+    ): Unit = sampleNtt(r, rho, x, y, ByteArray(XOF_BLOCK_BYTES))
+
+    /** [sampleNtt] reading through the caller's [XOF_BLOCK_BYTES]-byte [buf], so A's nine polynomials allocate it once. */
+    fun sampleNtt(
+        r: IntArray,
+        rho: ByteArray,
+        x: Int,
+        y: Int,
+        buf: ByteArray,
     ) {
         val xof =
             Shake
@@ -390,12 +428,11 @@ internal object MlKemPoly {
                 .update(rho)
                 .update(x)
                 .update(y)
-        val buf = ByteArray(168)
         var ctr = 0
         while (ctr < N) {
-            xof.squeeze(buf)
+            xof.squeeze(buf, 0, XOF_BLOCK_BYTES)
             var pos = 0
-            while (ctr < N && pos + 3 <= buf.size) {
+            while (ctr < N && pos + 3 <= XOF_BLOCK_BYTES) {
                 val b0 = buf[pos].toInt() and 0xFF
                 val b1 = buf[pos + 1].toInt() and 0xFF
                 val b2 = buf[pos + 2].toInt() and 0xFF
