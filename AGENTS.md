@@ -75,14 +75,20 @@ anything else) can hash, MAC and encrypt without pulling in a Nostr library.
   Multiply by a constant with few set bits (4, 5, 19) with shifts and adds (`times5`,
   `times19`), which cost far less than `mul64` on JS. Code that only needs the high half of an
   `Int` product takes `mulHi` (ML-KEM's compression), and a Montgomery product of `Int`s
-  `montgomeryMul` (ML-DSA): the native 64-bit form off JS, four or eight `Math.imul`s and no
-  `Long` on it. A hot loop on JS keeps to `Int` (Keccak's 32-bit lanes, the bit packers'
-  accumulators): every emulated `Long` operation allocates there. On Node.js an `IntArray` or
-  `ByteArray` over 64 bytes costs 1-2 µs to allocate (its backing store lives outside V8's
-  heap), so a hot operation allocates its polynomials and buffers once per call, not once per
-  use (`Keccak32` keeps its state in arrays of at most 16 `Int`s). Check Wasm too when you
-  reshape one: a second caller of a small helper can stop Binaryen inlining it, as one did to
-  ML-KEM's base multiply (10-30% on Wasm).
+  `montgomeryMul` (ML-DSA): the native 64-bit form off JS; on JS two `Math.imul`s and six
+  float64 operations. That JS actual is the one exception to "no floating point on secrets":
+  it is exact for every `Int` pair with a modulus below 2^23, and constant time because every
+  double in it stays normal (never subnormal) and its result stays in `Int` range; its KDoc has
+  both proofs, and `MlDsaMontgomeryTest` holds it to the 64-bit expression. Anything else
+  that puts a secret through a `Double` needs the same proof and the maintainer's approval.
+  (`montgomeryMul32`, eight `Math.imul`s, stays as the integer form the tests compare with.)
+  A hot loop on JS keeps to `Int` (Keccak's 32-bit lanes, the bit packers' accumulators):
+  every emulated `Long` operation allocates there. On Node.js an `IntArray` or `ByteArray`
+  over 64 bytes costs 1-2 µs to allocate (its backing store lives outside V8's heap), so a
+  hot operation allocates its polynomials and buffers once per call, not once per use
+  (`Keccak32` keeps its state in arrays of at most 16 `Int`s). Check Wasm too when you reshape
+  one: a second caller of a small helper can stop Binaryen inlining it, as one did to ML-KEM's
+  base multiply (10-30% on Wasm).
 - **Prefer the platform's implementation** where it is fast and present (JCA, CommonCrypto), and
   keep a pure-Kotlin one for the targets without it. "Fast" is measured, not assumed: Java 17's
   SunJCE ChaCha20-Poly1305 is slower than the Kotlin one, so `JcaChaCha20Poly1305` takes a named

@@ -68,11 +68,47 @@ internal actual inline fun mulHi(
     b: Int,
 ): Int = mulHi32(a, b)
 
-/** [montgomeryMul32]: `Math.imul` and 32-bit operations, no emulated `Long` and no branch on the values. */
-@Suppress("NOTHING_TO_INLINE")
-internal actual inline fun montgomeryMul(
+/**
+ * [montgomeryMul] on JS numbers: t = a * b * [mInv] mod 2^32 with `Math.imul`, then
+ * (a * b - t * m) / 2^32 in float64 arithmetic, rounded to the integer it is. Two `Math.imul`s
+ * and six double operations, against [montgomeryMul32]'s eight `Math.imul`s and the adds and
+ * masks around them, which made ML-DSA 0.72-0.88x of its time on Node.js (BENCHMARKS.md). ML-DSA
+ * (`MlDsaPoly.mulMont`: its NTTs and pointwise products, in key generation, signing and
+ * verification) is the only caller; ML-KEM reduces its int16 products with its own `Int`
+ * Montgomery step and does not come here. [montgomeryMul32] stays for the tests, which hold
+ * this form to it.
+ *
+ * Exact for every [Int] a and b when 0 < m < 2^23 (ML-DSA's q = 8380417 is), not only in the
+ * Montgomery domain |a * b| < m * 2^31: it equals the reference's 64-bit expression bit for bit.
+ * Inside `js()` the operands are doubles and every operation rounds to nearest:
+ * - t is exact: `Math.imul` is the low 32 bits of the product whatever its size, so a * b - t * m
+ *   is r * 2^32 exactly for an integer r with |r| <= (2^62 + 2^31 * m) / 2^32 < 2^30 + 2^22.
+ * - |a * b| <= 2^62, so its double is off by at most half an ulp, 2^9; |t * m| < 2^54, off by at
+ *   most 1; their difference is below 2^63, off by at most 2^9 more. In all, the double of
+ *   a * b - t * m is within 2^10 + 1 of r * 2^32.
+ * - Scaling by 2^-32 is exact (a power of two, and every value here is zero or an integer
+ *   before it, so at least 2^-32 after it: never subnormal). That leaves r + e with |e| < 2^-21.
+ * - Adding 1.5 * 2^52 lands in [2^52, 2^53), where doubles are the integers, so round to nearest
+ *   gives 1.5 * 2^52 + r exactly (|e| < 1/2); subtracting 1.5 * 2^52 is exact (Sterbenz) and
+ *   leaves r, which `| 0` keeps, being an integer in [Int] range.
+ * JavaScript never contracts a * b - t * m into a fused multiply-add: each operation rounds.
+ *
+ * Constant time: no branch and no table. The doubles are normal or zero throughout (above), so no
+ * operand takes a CPU's slow subnormal path, and the result is always in [Int] range, so V8's
+ * `| 0` (a truncating conversion, cvttsd2si on x86-64, fcvtzs on ARM64) never takes its
+ * out-of-range path. Double multiply, add and subtract (mulsd, addsd, subsd; fmul, fadd, fsub)
+ * run in time independent of their normal operands on x86-64 and ARM64. V8 picks the machine
+ * form of `a * b` from type feedback; ML-DSA's products leave the small-integer range on the
+ * first NTT, so that feedback is for doubles, not for an integer multiply that checks for
+ * overflow. This is the one place in the library where secret values go through floating point;
+ * AGENTS.md's constant-time rules name it.
+ */
+internal actual fun montgomeryMul(
     a: Int,
     b: Int,
     m: Int,
     mInv: Int,
-): Int = montgomeryMul32(a, b, m, mInv)
+): Int {
+    val t = a * b * mInv
+    return js("(((a * b - t * m) * 2.3283064365386963e-10 + 6755399441055744.0) - 6755399441055744.0) | 0").unsafeCast<Int>()
+}
