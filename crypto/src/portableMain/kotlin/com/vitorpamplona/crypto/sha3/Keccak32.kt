@@ -40,15 +40,23 @@ package com.vitorpamplona.crypto.sha3
  * every input; the only branches and indices are on the public offset and lengths, and the round
  * constants are indexed by the round number.
  *
- * The state is [state]: word 2i holds lane i's even bits, word 2i + 1 its odd bits, lane i being
- * x + 5y as in FIPS 202. Lane bytes are little-endian: of a lane's low 32 bits (bytes 0-3), the
+ * The state is 50 words: word 2i holds lane i's even bits, word 2i + 1 its odd bits, lane i being
+ * x + 5y as in FIPS 202, kept in four arrays of at most 16 (see [s0]). Lane bytes are little-endian: of a lane's low 32 bits (bytes 0-3), the
  * even bits are its even word's low 16 bits and the odd bits its odd word's low 16 bits.
  */
 internal class Keccak32(
     private val rate: Int,
     private val suffix: Int,
 ) {
-    private val state = IntArray(50)
+    // Words 0-15, 16-31, 32-47 and 48-49 of the state (word 2i lane i's even bits, 2i + 1 its
+    // odd bits): four arrays of at most 16 `Int`s rather than one of 50. Node.js gives an
+    // `IntArray` over 64 bytes a backing store outside V8's heap: in a loop of allocations one of
+    // 50 took about 2 µs (Node.js 24), more than a permutation, and every SHA-3 call, ML-KEM PRF
+    // and XOF makes a sponge. One of 16 took about 0.05 µs.
+    private val s0 = IntArray(16)
+    private val s1 = IntArray(16)
+    private val s2 = IntArray(16)
+    private val s3 = IntArray(2)
     private var offset = 0
     private var squeezing = false
 
@@ -70,7 +78,7 @@ internal class Keccak32(
                     lane++
                     i += 8
                 }
-                keccakF(state)
+                keccakF(s0, s1, s2, s3)
                 continue
             }
             // Whole lanes when aligned: eight bytes at a time.
@@ -84,7 +92,7 @@ internal class Keccak32(
                 i++
             }
             if (offset == rate) {
-                keccakF(state)
+                keccakF(s0, s1, s2, s3)
                 offset = 0
             }
         }
@@ -95,7 +103,7 @@ internal class Keccak32(
         xorByte(offset, b)
         offset++
         if (offset == rate) {
-            keccakF(state)
+            keccakF(s0, s1, s2, s3)
             offset = 0
         }
     }
@@ -110,20 +118,22 @@ internal class Keccak32(
         if (!squeezing) {
             xorByte(offset, suffix)
             xorByte(rate - 1, 0x80)
-            keccakF(state)
+            keccakF(s0, s1, s2, s3)
             offset = 0
             squeezing = true
         }
         var i = from
         while (i < to) {
             if (offset == rate) {
-                keccakF(state)
+                keccakF(s0, s1, s2, s3)
                 offset = 0
             }
             // Whole lanes when aligned, as in absorb: the branch is on the public offset and length.
             if (offset and 7 == 0 && to - i >= 8 && offset + 8 <= rate) {
-                val e = state[offset ushr 2]
-                val o = state[(offset ushr 2) + 1]
+                val c = chunk(offset ushr 3)
+                val w = (offset ushr 2) and 15
+                val e = c[w]
+                val o = c[w + 1]
                 val lo = shuffle((e and 0xFFFF) or (o shl 16))
                 val hi = shuffle((e ushr 16) or (o and HIGH_16))
                 out[i] = lo.toByte()
@@ -150,7 +160,10 @@ internal class Keccak32(
     }
 
     fun reset() {
-        state.fill(0)
+        s0.fill(0)
+        s1.fill(0)
+        s2.fill(0)
+        s3.fill(0)
         offset = 0
         squeezing = false
     }
@@ -163,8 +176,10 @@ internal class Keccak32(
     ) {
         val l = unshuffle(lo)
         val h = unshuffle(hi)
-        state[2 * lane] = state[2 * lane] xor ((l and 0xFFFF) or (h shl 16))
-        state[2 * lane + 1] = state[2 * lane + 1] xor ((l ushr 16) or (h and HIGH_16))
+        val c = chunk(lane)
+        val w = (lane shl 1) and 15
+        c[w] = c[w] xor ((l and 0xFFFF) or (h shl 16))
+        c[w + 1] = c[w + 1] xor ((l ushr 16) or (h and HIGH_16))
     }
 
     /** XORs the byte [b] in at byte [position]: its four even bits into the even word, its odd into the odd. */
@@ -178,23 +193,34 @@ internal class Keccak32(
         t = (x xor (x ushr 2)) and 0x0C
         x = x xor t xor (t shl 2)
         // x is now the even bits in its low nibble and the odd bits in its high nibble.
-        val word = position ushr 2 and 0x7FFFFFFE
+        val c = chunk(position ushr 3)
+        val w = (position ushr 2) and 14
         val shift = (position and 7) shl 2
-        state[word] = state[word] xor ((x and 0xF) shl shift)
-        state[word + 1] = state[word + 1] xor ((x ushr 4) shl shift)
+        c[w] = c[w] xor ((x and 0xF) shl shift)
+        c[w + 1] = c[w + 1] xor ((x ushr 4) shl shift)
     }
 
     /** The output byte at [position]: [xorByte]'s nibbles back together. */
     private fun byteAt(position: Int): Byte {
-        val word = position ushr 2 and 0x7FFFFFFE
+        val c = chunk(position ushr 3)
+        val w = (position ushr 2) and 14
         val shift = (position and 7) shl 2
-        var x = ((state[word] ushr shift) and 0xF) or (((state[word + 1] ushr shift) and 0xF) shl 4)
+        var x = ((c[w] ushr shift) and 0xF) or (((c[w + 1] ushr shift) and 0xF) shl 4)
         var t = (x xor (x ushr 2)) and 0x0C
         x = x xor t xor (t shl 2)
         t = (x xor (x ushr 1)) and 0x22
         x = x xor t xor (t shl 1)
         return x.toByte()
     }
+
+    /** The array that holds lane [lane]'s two words, at index (2 * lane) mod 16: a branch on the public lane index. */
+    private fun chunk(lane: Int): IntArray =
+        when (lane ushr 3) {
+            0 -> s0
+            1 -> s1
+            2 -> s2
+            else -> s3
+        }
 
     internal companion object {
         private const val HIGH_16 = -0x10000 // 0xFFFF0000
@@ -236,58 +262,79 @@ internal class Keccak32(
             return v
         }
 
-        /** Keccak-f[1600] on the interleaved state [s], in place: 24 rounds of theta, rho, pi, chi and iota. */
+        /**
+         * Keccak-f[1600] on the interleaved state [s] (50 words, word 2i lane i's even bits and
+         * 2i + 1 its odd bits), in place: for the tests, which check it against [Keccak64.keccakF].
+         */
         fun keccakF(s: IntArray) {
-            var ae00 = s[0]
-            var ao00 = s[1]
-            var ae01 = s[2]
-            var ao01 = s[3]
-            var ae02 = s[4]
-            var ao02 = s[5]
-            var ae03 = s[6]
-            var ao03 = s[7]
-            var ae04 = s[8]
-            var ao04 = s[9]
-            var ae05 = s[10]
-            var ao05 = s[11]
-            var ae06 = s[12]
-            var ao06 = s[13]
-            var ae07 = s[14]
-            var ao07 = s[15]
-            var ae08 = s[16]
-            var ao08 = s[17]
-            var ae09 = s[18]
-            var ao09 = s[19]
-            var ae10 = s[20]
-            var ao10 = s[21]
-            var ae11 = s[22]
-            var ao11 = s[23]
-            var ae12 = s[24]
-            var ao12 = s[25]
-            var ae13 = s[26]
-            var ao13 = s[27]
-            var ae14 = s[28]
-            var ao14 = s[29]
-            var ae15 = s[30]
-            var ao15 = s[31]
-            var ae16 = s[32]
-            var ao16 = s[33]
-            var ae17 = s[34]
-            var ao17 = s[35]
-            var ae18 = s[36]
-            var ao18 = s[37]
-            var ae19 = s[38]
-            var ao19 = s[39]
-            var ae20 = s[40]
-            var ao20 = s[41]
-            var ae21 = s[42]
-            var ao21 = s[43]
-            var ae22 = s[44]
-            var ao22 = s[45]
-            var ae23 = s[46]
-            var ao23 = s[47]
-            var ae24 = s[48]
-            var ao24 = s[49]
+            val s0 = s.copyOfRange(0, 16)
+            val s1 = s.copyOfRange(16, 32)
+            val s2 = s.copyOfRange(32, 48)
+            val s3 = s.copyOfRange(48, 50)
+            keccakF(s0, s1, s2, s3)
+            s0.copyInto(s, 0)
+            s1.copyInto(s, 16)
+            s2.copyInto(s, 32)
+            s3.copyInto(s, 48)
+        }
+
+        /** Keccak-f[1600] on the state in its four arrays, in place: 24 rounds of theta, rho, pi, chi and iota. */
+        fun keccakF(
+            s0: IntArray,
+            s1: IntArray,
+            s2: IntArray,
+            s3: IntArray,
+        ) {
+            var ae00 = s0[0]
+            var ao00 = s0[1]
+            var ae01 = s0[2]
+            var ao01 = s0[3]
+            var ae02 = s0[4]
+            var ao02 = s0[5]
+            var ae03 = s0[6]
+            var ao03 = s0[7]
+            var ae04 = s0[8]
+            var ao04 = s0[9]
+            var ae05 = s0[10]
+            var ao05 = s0[11]
+            var ae06 = s0[12]
+            var ao06 = s0[13]
+            var ae07 = s0[14]
+            var ao07 = s0[15]
+            var ae08 = s1[0]
+            var ao08 = s1[1]
+            var ae09 = s1[2]
+            var ao09 = s1[3]
+            var ae10 = s1[4]
+            var ao10 = s1[5]
+            var ae11 = s1[6]
+            var ao11 = s1[7]
+            var ae12 = s1[8]
+            var ao12 = s1[9]
+            var ae13 = s1[10]
+            var ao13 = s1[11]
+            var ae14 = s1[12]
+            var ao14 = s1[13]
+            var ae15 = s1[14]
+            var ao15 = s1[15]
+            var ae16 = s2[0]
+            var ao16 = s2[1]
+            var ae17 = s2[2]
+            var ao17 = s2[3]
+            var ae18 = s2[4]
+            var ao18 = s2[5]
+            var ae19 = s2[6]
+            var ao19 = s2[7]
+            var ae20 = s2[8]
+            var ao20 = s2[9]
+            var ae21 = s2[10]
+            var ao21 = s2[11]
+            var ae22 = s2[12]
+            var ao22 = s2[13]
+            var ae23 = s2[14]
+            var ao23 = s2[15]
+            var ae24 = s3[0]
+            var ao24 = s3[1]
 
             for (round in 0 until 24) {
                 // theta
@@ -469,56 +516,56 @@ internal class Keccak32(
                 ao00 = ao00 xor RC_O[round]
             }
 
-            s[0] = ae00
-            s[1] = ao00
-            s[2] = ae01
-            s[3] = ao01
-            s[4] = ae02
-            s[5] = ao02
-            s[6] = ae03
-            s[7] = ao03
-            s[8] = ae04
-            s[9] = ao04
-            s[10] = ae05
-            s[11] = ao05
-            s[12] = ae06
-            s[13] = ao06
-            s[14] = ae07
-            s[15] = ao07
-            s[16] = ae08
-            s[17] = ao08
-            s[18] = ae09
-            s[19] = ao09
-            s[20] = ae10
-            s[21] = ao10
-            s[22] = ae11
-            s[23] = ao11
-            s[24] = ae12
-            s[25] = ao12
-            s[26] = ae13
-            s[27] = ao13
-            s[28] = ae14
-            s[29] = ao14
-            s[30] = ae15
-            s[31] = ao15
-            s[32] = ae16
-            s[33] = ao16
-            s[34] = ae17
-            s[35] = ao17
-            s[36] = ae18
-            s[37] = ao18
-            s[38] = ae19
-            s[39] = ao19
-            s[40] = ae20
-            s[41] = ao20
-            s[42] = ae21
-            s[43] = ao21
-            s[44] = ae22
-            s[45] = ao22
-            s[46] = ae23
-            s[47] = ao23
-            s[48] = ae24
-            s[49] = ao24
+            s0[0] = ae00
+            s0[1] = ao00
+            s0[2] = ae01
+            s0[3] = ao01
+            s0[4] = ae02
+            s0[5] = ao02
+            s0[6] = ae03
+            s0[7] = ao03
+            s0[8] = ae04
+            s0[9] = ao04
+            s0[10] = ae05
+            s0[11] = ao05
+            s0[12] = ae06
+            s0[13] = ao06
+            s0[14] = ae07
+            s0[15] = ao07
+            s1[0] = ae08
+            s1[1] = ao08
+            s1[2] = ae09
+            s1[3] = ao09
+            s1[4] = ae10
+            s1[5] = ao10
+            s1[6] = ae11
+            s1[7] = ao11
+            s1[8] = ae12
+            s1[9] = ao12
+            s1[10] = ae13
+            s1[11] = ao13
+            s1[12] = ae14
+            s1[13] = ao14
+            s1[14] = ae15
+            s1[15] = ao15
+            s2[0] = ae16
+            s2[1] = ao16
+            s2[2] = ae17
+            s2[3] = ao17
+            s2[4] = ae18
+            s2[5] = ao18
+            s2[6] = ae19
+            s2[7] = ao19
+            s2[8] = ae20
+            s2[9] = ao20
+            s2[10] = ae21
+            s2[11] = ao21
+            s2[12] = ae22
+            s2[13] = ao22
+            s2[14] = ae23
+            s2[15] = ao23
+            s3[0] = ae24
+            s3[1] = ao24
         }
 
         private val RC_E =
