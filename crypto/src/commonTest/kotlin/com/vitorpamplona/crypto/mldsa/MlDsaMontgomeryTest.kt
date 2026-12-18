@@ -28,8 +28,9 @@ import kotlin.test.assertTrue
 
 /**
  * [MlDsaPoly.mulMont] (this target's montgomeryMul) and [montgomeryMul32] (the Kotlin/JS one,
- * here on every target) against the reference's montgomery_reduce on the 64-bit product, over
- * its whole domain |a * b| < q * 2^31: edge values and random ones.
+ * here on every target) against the reference's montgomery_reduce on the 64-bit product (`Long`s,
+ * which Kotlin/JS emulates exactly): over its domain |a * b| < q * 2^31, edge values and random
+ * ones, and over every `Int` pair, where both still equal the 64-bit expression.
  */
 class MlDsaMontgomeryTest {
     private val q = MlDsaPoly.Q
@@ -51,6 +52,16 @@ class MlDsaMontgomeryTest {
         val p = a.toLong() * b.toLong()
         val bound = q.toLong() shl 31
         return p < bound && p > -bound
+    }
+
+    /** Outside the domain the result is not a Montgomery product, but both forms equal the expression. */
+    private fun checkAnyInts(
+        a: Int,
+        b: Int,
+    ) {
+        val expected = reference(a, b)
+        assertEquals(expected, MlDsaPoly.mulMont(a, b), "mulMont($a, $b)")
+        assertEquals(expected, montgomeryMul32(a, b, q, qinv), "montgomeryMul32($a, $b)")
     }
 
     private fun check(
@@ -102,5 +113,14 @@ class MlDsaMontgomeryTest {
             check(random.nextInt(-(1 shl 26), 1 shl 26), random.nextInt(-(1 shl 26), 1 shl 26))
             check(random.nextInt(), random.nextInt(-256, 257))
         }
+    }
+
+    @Test
+    fun everyIntPair() {
+        val random = Random(0x66756c6c)
+        repeat(200_000) { checkAnyInts(random.nextInt(), random.nextInt()) }
+        // The extremes: products up to 2^62, t * m at its largest, and their signs.
+        val edges = listOf(0, 1, -1, 2, -2, q, -q, Int.MAX_VALUE, Int.MIN_VALUE, Int.MAX_VALUE - 1, Int.MIN_VALUE + 1, 1 shl 30, -(1 shl 30), 0x7FFF, 0x10000, -0x10000)
+        for (a in edges) for (b in edges) checkAnyInts(a, b)
     }
 }

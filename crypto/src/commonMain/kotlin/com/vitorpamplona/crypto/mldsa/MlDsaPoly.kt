@@ -411,7 +411,7 @@ internal object MlDsaPoly {
         bits: Int,
     ) {
         // An Int accumulator: it holds at most 7 + bits <= 31 bits.
-        require(bits <= MAX_PACK_BITS)
+        require(bits <= MAX_PACK_BITS) { "bit width $bits over $MAX_PACK_BITS: the Int accumulator would overflow" }
         var acc = 0
         var accBits = 0
         var o = off
@@ -477,7 +477,7 @@ internal object MlDsaPoly {
         bits: Int,
     ) {
         // An Int accumulator: it holds at most 7 + bits <= 31 bits.
-        require(bits <= MAX_PACK_BITS)
+        require(bits <= MAX_PACK_BITS) { "bit width $bits over $MAX_PACK_BITS: the Int accumulator would overflow" }
         var acc = 0
         var accBits = 0
         var o = off
