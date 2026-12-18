@@ -509,6 +509,63 @@ Conscrypt registered (ML-KEM on Java 17 finds no backend, so its time is the pro
 
 Android and Apple were not measured.
 
+### Kotlin/JS: fewer allocations and a float64 Montgomery product
+
+On Node.js an `IntArray` or `ByteArray` over 64 bytes keeps its backing store outside V8's heap
+and costs 1-2 µs to allocate in a loop of them (64 bytes and under: about 0.05 µs). `Keccak32`
+kept its state in one `IntArray(50)`, so every new sponge paid for it, and an ML-KEM
+encapsulation made twelve polynomials, seven sponges and seven PRF and XOF buffers. Now
+`Keccak32` keeps its state in four arrays of at most 16 words, ML-KEM allocates its polynomials
+and buffers once per operation, ML-DSA shares one sponge and buffer across ExpandA, ExpandS
+and ExpandMask, and on Kotlin/JS ML-DSA's `montgomeryMul` is two `Math.imul`s and six float64
+operations (exact for every `Int` pair, the proof in its KDoc) instead of eight `Math.imul`s.
+Production benchmark builds, timed with the crypto lane held on 2026-12-18 from 00:37 to 00:53
+UTC, caae51a and this change interleaved, two rounds of 3 warm-up and 5 one-second iterations
+each (Node.js 24.16.0), the 1-minute load 1.01-1.09; medians in µs, noble and node:crypto from
+the same session:
+
+| Operation | crypto-kmp JS caae51a | crypto-kmp JS now | Now / before | noble | node:crypto |
+|---|---:|---:|---:|---:|---:|
+| SHA3-256, 1 KiB | 14.1 | 13.5 | 0.96× | 35.8 | 4.70 |
+| SHA3-512, 1 KiB | 23.1 | 22.8 | 0.98× | 65.8 | 7.29 |
+| SHAKE128, 1 KiB to 32 B | 12.5 | 12.2 | 0.97× | 33.4 | 4.47 |
+| SHAKE256, 1 KiB to 64 B | 14.5 | 13.6 | 0.94× | 36.2 | 4.76 |
+| ML-KEM-768 key pair from seed | 206 | 161 | 0.78× | 95.4 | 46.5 |
+| ML-KEM-768 encapsulate | 206 | 167 | 0.81× | 109 | 29.5 |
+| ML-KEM-768 decapsulate | 243 | 202 | 0.83× | 135 | 38.7 |
+| ML-KEM-768 encapsulate, prepared | 97.0 | 78.8 | 0.81× | — | — |
+| ML-KEM-768 decapsulate, prepared | 132 | 113 | 0.86× | — | — |
+| ML-DSA-44 key pair from seed | 395 | 326 | 0.83× | 195 | 126 |
+| ML-DSA-44 sign 1 KiB (hedged) | 1,273 | 983 | 0.77× | 612 | 590 |
+| ML-DSA-44 verify 1 KiB | 391 | 319 | 0.82× | 213 | 122 |
+| ML-DSA-44 sign, prepared | 1,008 | 713 | 0.71× | — | — |
+| ML-DSA-44 verify, prepared | 149 | 104 | 0.70× | — | — |
+| X-Wing encapsulate | 35,945 | 33,938 | 0.94× | 2,137 | — |
+| X-Wing decapsulate (32-byte seed key) | 35,228 | 35,543 | 1.01× | 1,886 | — |
+
+The SHA-3 rows moved within this session's spread (a one-hash benchmark makes one sponge, and
+other runs put them at 0.90-1.13×); X-Wing and HPKE (all within 0.91-1.01×) stay X25519's.
+Where the gain came from, in an earlier run of the same session with a first version of the
+ML-KEM changes (3 rounds, the 1-minute load 1.0-2.3): `Keccak32` alone took ML-KEM to
+0.88-0.94× and left ML-DSA at 0.94-1.06×; the buffer changes took ML-KEM the rest of the way and
+left ML-DSA within that run's spread; the float64 Montgomery product took ML-DSA from there to
+0.72-0.88× (signing 0.73×). In a CPU profile of an
+encapsulation with a prepared key, `crypto.getRandomValues` (`randomFillSync`) was 8.8% of the
+time, about 6.6 µs for 32 bytes.
+
+The other targets: Kotlin/Wasm (interleaved, 3 rounds of 5 half-second iterations, the 1-minute
+load 0.92-1.3) came out at 0.85-0.97× on ML-KEM and 0.87-1.12× on ML-DSA (verification 1.12× and
+1.02× in two runs, key generation 0.95× and 0.92×); linuxX64 (two interleaved Gradle `pqKmp`
+runs per build, load 1.03-1.17) at 0.84-1.06×, where the unchanged SHA-3 rows moved 0.87-0.98×.
+On the JVM (both jars in one process, seven or nine rounds, load 0.87-1.04) Temurin 17.0.21, which runs
+the Kotlin code, gave 0.97-0.99× on every ML-KEM and ML-DSA row and 1.01× on the unchanged
+`sha3256`; JBR 25 and OpenJDK 21, where JCA serves most rows, moved 0.84-1.12× across three
+runs, but for one 1.36× on ML-DSA key generation (1.00× and 1.07× in the others). None of that
+is a change beyond the spread. A first version that called ML-KEM's base multiply-add from
+decapsulation as well as from `vecBaseMulAcc` was 10-30% slower on Wasm: Binaryen no longer
+inlined it into `vecBaseMulAcc`, and the profile showed its array reads as calls. Decapsulation
+goes through `vecBaseMulAcc` again.
+
 ### Android and Apple: not measured
 
 There is no device here, and Microbenchmark refuses an emulator. `:benchmark-android` has every
@@ -542,14 +599,16 @@ and the platform provider; it compiles. What the platform offers, from Conscrypt
   ML-DSA (0.85-1.15×), 2.7-5× faster on X-Wing and 3-9× faster than hpke-js on HPKE.**
   node:crypto (OpenSSL in C, servers only) is 1.1-1.2× ahead on SHA-3, 1.9-3.7× on ML-KEM and
   1.25-1.55× on ML-DSA.
-- **Kotlin/JS, on 32-bit arithmetic now: 1.9-3.2× faster than noble on SHA-3, 1.9-2.4× behind
-  it on ML-KEM and 1.8-1.9× on ML-DSA** ("Kotlin/JS on 32-bit arithmetic"). It was 10-130×
+- **Kotlin/JS, on 32-bit arithmetic and fewer allocations now: 2.6-2.9× faster than noble on
+  SHA-3, 1.5-1.7× behind it on ML-KEM and on ML-DSA** ("Kotlin/JS: fewer allocations and a
+  float64 Montgomery product"; it was 1.9-2.4× and 1.8-1.9× behind before that, in another
+  session, "Kotlin/JS on 32-bit arithmetic"). It was 10-130×
   behind, with Keccak on a `LongArray` and ML-DSA's Montgomery reduction on `Long` products,
   which Kotlin/JS emulates: 12-23× faster on SHA-3, 7-10× on ML-KEM and 30-72× on ML-DSA. X-Wing
   and HPKE stay 6-45× behind noble and hpke-js, held back by X25519 on emulated `Long`s (the
-  Curve25519 item under "Where to improve"). node:crypto, on Node only, is 2.6-3.6× ahead on
-  SHA-3, 5-10× on ML-KEM and 2.9-3.8× on ML-DSA; Kotlin/Wasm stays 2.3-3× faster than Kotlin/JS
-  on ML-KEM and ML-DSA and is still the web target to use.
+  Curve25519 item under "Where to improve"). node:crypto, on Node only, is 2.7-3.1× ahead on
+  SHA-3, 3.5-5.7× on ML-KEM and 1.7-2.6× on ML-DSA; Kotlin/Wasm stays 1.3-1.8× faster than
+  Kotlin/JS on ML-KEM and ML-DSA (from the two sections' runs) and is still the web target to use.
 - **Linux native: 1.4-1.7× behind RustCrypto on SHA-3, 2-3.5× behind libcrux and 3.3-4.8× behind
   AWS-LC on ML-KEM and ML-DSA, 1.6-3.3× behind hpke-rs on HPKE.** Those use AVX2 or assembly, or
   cache the expanded matrix (RustCrypto's ML-KEM, 8-11× ahead on encapsulate and decapsulate);
