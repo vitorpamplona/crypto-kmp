@@ -29,6 +29,7 @@ import com.vitorpamplona.crypto.sha3.SHA3_512_RATE
 import com.vitorpamplona.crypto.sha3.Shake
 import com.vitorpamplona.crypto.sha3.sha3
 import com.vitorpamplona.crypto.sha3.sha3256
+import kotlin.concurrent.Volatile
 
 /**
  * FIPS 203 ML-KEM-768: k = 3, eta1 = eta2 = 2, du = 10, dv = 4. Keys and ciphertexts are the
@@ -350,13 +351,21 @@ public object MlKem768 {
         /** False only for a [DecapsulationKey]'s embedded ek that fails §7.2: it cannot encapsulate. */
         internal val valid: Boolean,
     ) {
+        // A^T and H(ek) are made on first use, in plain fields rather than `by lazy`, whose every
+        // read goes through a delegate (on Kotlin/JS, a property reference call). Both are public
+        // and deterministic, so two threads that race both compute the same value and either
+        // store wins; @Volatile publishes the arrays with their contents.
+        @Volatile private var aTOrNull: Array<Array<IntArray>>? = expandedAT
+
+        @Volatile private var hashOrNull: ByteArray? = knownHash
+
         /** A^T, expanded from rho on the Kotlin code's first use (a platform backend needs none). */
-        internal val aT: Array<Array<IntArray>> by lazy {
-            expandedAT ?: matrix(encoded.copyOfRange(POLYVEC_BYTES, POLYVEC_BYTES + 32), transposed = true)
-        }
+        internal val aT: Array<Array<IntArray>>
+            get() = aTOrNull ?: matrix(encoded.copyOfRange(POLYVEC_BYTES, POLYVEC_BYTES + 32), transposed = true).also { aTOrNull = it }
 
         /** H(ek), hashed on first use. */
-        internal val hash: ByteArray by lazy { knownHash ?: sha3256(encoded) }
+        internal val hash: ByteArray
+            get() = hashOrNull ?: sha3256(encoded).also { hashOrNull = it }
 
         /** The platform backend's own key object, made from [encoded] on first use. */
         internal val platform = PlatformKeySlot()
