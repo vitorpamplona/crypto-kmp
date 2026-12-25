@@ -268,7 +268,7 @@ class MlKem768Test {
 
     private fun parses(block: () -> Any): Boolean =
         try {
-            block()
+            val _ = block()
             true
         } catch (e: IllegalArgumentException) {
             false
