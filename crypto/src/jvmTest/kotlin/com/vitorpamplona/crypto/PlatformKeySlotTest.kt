@@ -109,7 +109,7 @@ class PlatformKeySlotTest {
         assertEquals(7, key.useOnce { 7 })
         assertTrue(key.destroyed)
         val thrown = Recorded()
-        runCatching { thrown.useOnce<Int> { error("boom") } }
+        val _ = runCatching { thrown.useOnce<Int> { error("boom") } }
         assertTrue(thrown.destroyed)
         assertEquals(null, (null as PlatformKey?).useOnce { error("not called") })
     }

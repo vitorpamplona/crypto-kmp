@@ -40,7 +40,7 @@ abstract class CryptoBenchmark(
 
     private fun measure(operation: Operations.() -> Any?) {
         assumeTrue("not in this library on this device", operations.operation() != null)
-        benchmarkRule.measureRepeated { operations.operation() }
+        benchmarkRule.measureRepeated { val _ = operations.operation() }
     }
 
     @Test fun sha256() = measure { sha256() }

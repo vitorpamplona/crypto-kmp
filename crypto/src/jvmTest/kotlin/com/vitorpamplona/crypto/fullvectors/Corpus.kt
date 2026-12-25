@@ -204,7 +204,7 @@ internal fun diff(
 /** Runs [block] and reports whether it threw [IllegalArgumentException] (or [IllegalStateException]). */
 internal inline fun rejects(block: () -> Any?): Boolean =
     try {
-        block()
+        val _ = block()
         false
     } catch (e: IllegalArgumentException) {
         true
