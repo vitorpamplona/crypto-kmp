@@ -203,6 +203,22 @@ final class com.vitorpamplona.crypto.ec/P256KeyPair { // com.vitorpamplona.crypt
     final fun toString(): kotlin/String // com.vitorpamplona.crypto.ec/P256KeyPair.toString|toString(){}[0]
 }
 
+final class com.vitorpamplona.crypto.ec/P384KeyPair { // com.vitorpamplona.crypto.ec/P384KeyPair|null[0]
+    constructor <init>(kotlin/ByteArray, kotlin/ByteArray) // com.vitorpamplona.crypto.ec/P384KeyPair.<init>|<init>(kotlin.ByteArray;kotlin.ByteArray){}[0]
+
+    final val privateKey // com.vitorpamplona.crypto.ec/P384KeyPair.privateKey|{}privateKey[0]
+        final fun <get-privateKey>(): kotlin/ByteArray // com.vitorpamplona.crypto.ec/P384KeyPair.privateKey.<get-privateKey>|<get-privateKey>(){}[0]
+    final val publicKey // com.vitorpamplona.crypto.ec/P384KeyPair.publicKey|{}publicKey[0]
+        final fun <get-publicKey>(): kotlin/ByteArray // com.vitorpamplona.crypto.ec/P384KeyPair.publicKey.<get-publicKey>|<get-publicKey>(){}[0]
+
+    final fun component1(): kotlin/ByteArray // com.vitorpamplona.crypto.ec/P384KeyPair.component1|component1(){}[0]
+    final fun component2(): kotlin/ByteArray // com.vitorpamplona.crypto.ec/P384KeyPair.component2|component2(){}[0]
+    final fun copy(kotlin/ByteArray = ..., kotlin/ByteArray = ...): com.vitorpamplona.crypto.ec/P384KeyPair // com.vitorpamplona.crypto.ec/P384KeyPair.copy|copy(kotlin.ByteArray;kotlin.ByteArray){}[0]
+    final fun equals(kotlin/Any?): kotlin/Boolean // com.vitorpamplona.crypto.ec/P384KeyPair.equals|equals(kotlin.Any?){}[0]
+    final fun hashCode(): kotlin/Int // com.vitorpamplona.crypto.ec/P384KeyPair.hashCode|hashCode(){}[0]
+    final fun toString(): kotlin/String // com.vitorpamplona.crypto.ec/P384KeyPair.toString|toString(){}[0]
+}
+
 final class com.vitorpamplona.crypto.hpke/Hpke { // com.vitorpamplona.crypto.hpke/Hpke|null[0]
     constructor <init>(com.vitorpamplona.crypto.hpke/HpkeKem, com.vitorpamplona.crypto.hpke/HpkeKdf, com.vitorpamplona.crypto.hpke/HpkeAead) // com.vitorpamplona.crypto.hpke/Hpke.<init>|<init>(com.vitorpamplona.crypto.hpke.HpkeKem;com.vitorpamplona.crypto.hpke.HpkeKdf;com.vitorpamplona.crypto.hpke.HpkeAead){}[0]
 
@@ -424,6 +440,19 @@ final object com.vitorpamplona.crypto.ec/P256 { // com.vitorpamplona.crypto.ec/P
     final fun dh(kotlin/ByteArray, kotlin/ByteArray): kotlin/ByteArray // com.vitorpamplona.crypto.ec/P256.dh|dh(kotlin.ByteArray;kotlin.ByteArray){}[0]
     final fun generateKeyPair(): com.vitorpamplona.crypto.ec/P256KeyPair // com.vitorpamplona.crypto.ec/P256.generateKeyPair|generateKeyPair(){}[0]
     final fun publicFromPrivate(kotlin/ByteArray): kotlin/ByteArray // com.vitorpamplona.crypto.ec/P256.publicFromPrivate|publicFromPrivate(kotlin.ByteArray){}[0]
+}
+
+final object com.vitorpamplona.crypto.ec/P384 { // com.vitorpamplona.crypto.ec/P384|null[0]
+    final const val PRIVATE_KEY_LENGTH // com.vitorpamplona.crypto.ec/P384.PRIVATE_KEY_LENGTH|{}PRIVATE_KEY_LENGTH[0]
+        final fun <get-PRIVATE_KEY_LENGTH>(): kotlin/Int // com.vitorpamplona.crypto.ec/P384.PRIVATE_KEY_LENGTH.<get-PRIVATE_KEY_LENGTH>|<get-PRIVATE_KEY_LENGTH>(){}[0]
+    final const val PUBLIC_KEY_LENGTH // com.vitorpamplona.crypto.ec/P384.PUBLIC_KEY_LENGTH|{}PUBLIC_KEY_LENGTH[0]
+        final fun <get-PUBLIC_KEY_LENGTH>(): kotlin/Int // com.vitorpamplona.crypto.ec/P384.PUBLIC_KEY_LENGTH.<get-PUBLIC_KEY_LENGTH>|<get-PUBLIC_KEY_LENGTH>(){}[0]
+    final const val SHARED_SECRET_LENGTH // com.vitorpamplona.crypto.ec/P384.SHARED_SECRET_LENGTH|{}SHARED_SECRET_LENGTH[0]
+        final fun <get-SHARED_SECRET_LENGTH>(): kotlin/Int // com.vitorpamplona.crypto.ec/P384.SHARED_SECRET_LENGTH.<get-SHARED_SECRET_LENGTH>|<get-SHARED_SECRET_LENGTH>(){}[0]
+
+    final fun dh(kotlin/ByteArray, kotlin/ByteArray): kotlin/ByteArray // com.vitorpamplona.crypto.ec/P384.dh|dh(kotlin.ByteArray;kotlin.ByteArray){}[0]
+    final fun generateKeyPair(): com.vitorpamplona.crypto.ec/P384KeyPair // com.vitorpamplona.crypto.ec/P384.generateKeyPair|generateKeyPair(){}[0]
+    final fun publicFromPrivate(kotlin/ByteArray): kotlin/ByteArray // com.vitorpamplona.crypto.ec/P384.publicFromPrivate|publicFromPrivate(kotlin.ByteArray){}[0]
 }
 
 final object com.vitorpamplona.crypto.mldsa/MlDsa44 { // com.vitorpamplona.crypto.mldsa/MlDsa44|null[0]

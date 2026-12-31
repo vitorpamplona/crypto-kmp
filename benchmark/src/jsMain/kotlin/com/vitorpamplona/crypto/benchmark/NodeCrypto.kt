@@ -34,6 +34,7 @@ class NodeCrypto {
     private val nonces = NonceCounter()
     private var x25519: dynamic = null
     private var p256: dynamic = null
+    private var p384: dynamic = null
     private var ed25519Private: dynamic = null
     private var ed25519Public: dynamic = null
     private var ed25519Signature: dynamic = null
@@ -61,6 +62,8 @@ class NodeCrypto {
         x25519.publicKey = nodeCrypto.createPublicKey(jwk("X25519", Inputs.x25519Public, null))
         p256 = nodeCrypto.createECDH("prime256v1")
         p256.setPrivateKey(Inputs.p256Private)
+        p384 = nodeCrypto.createECDH("secp384r1")
+        p384.setPrivateKey(Inputs.p384Private)
         ed25519Private = rawKey("Ed25519", Inputs.ed25519Seed)
         ed25519Public = nodeCrypto.createPublicKey(ed25519Private)
         ed25519Signature = nodeCrypto.sign(null, Inputs.message1k, ed25519Private)
@@ -117,6 +120,16 @@ class NodeCrypto {
 
     @Benchmark
     fun p256SharedSecret(): Any = p256.computeSecret(Inputs.p256Public)
+
+    @Benchmark
+    fun p384PublicKey(): Any {
+        val ecdh = nodeCrypto.createECDH("secp384r1")
+        ecdh.setPrivateKey(Inputs.p384Private)
+        return ecdh.getPublicKey()
+    }
+
+    @Benchmark
+    fun p384SharedSecret(): Any = p384.computeSecret(Inputs.p384Public)
 
     @Benchmark
     fun ed25519Sign(): Any = nodeCrypto.sign(null, Inputs.message1k, ed25519Private)

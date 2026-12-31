@@ -77,6 +77,7 @@ commit it. Version 2.1.1 is on Nostr only; Maven Central has up to 2.1.0 and eve
 | ChaCha20-Poly1305, XChaCha20-Poly1305 | `chacha` | JCA where it is native or vectorised, else Kotlin | Kotlin | Kotlin | Kotlin |
 | X25519, Ed25519 | `curve25519` | Kotlin (Ed25519 hashes with JCA); X25519 on Android's Conscrypt where it has it | Kotlin | Kotlin | Kotlin |
 | P-256 (secp256r1) ECDH (`P256`) | `ec` | Kotlin | Kotlin | Kotlin | Kotlin |
+| P-384 (secp384r1) ECDH (`P384`) | `ec` | Kotlin | Kotlin | Kotlin | Kotlin |
 | SHA3-256, SHA3-512, SHAKE128, SHAKE256 (FIPS 202; `Shake` for incremental use) | `sha3` | Kotlin | Kotlin | Kotlin | Kotlin |
 | ML-KEM-768 (FIPS 203, `MlKem768`) | `mlkem` | JCA on Java 21+ (encapsulate, decapsulate), else Kotlin, constant-time | Kotlin, constant-time | Kotlin, constant-time | Kotlin, constant-time |
 | ML-KEM-1024 (FIPS 203, `MlKem1024`) | `mlkem` | Kotlin, constant-time | Kotlin, constant-time | Kotlin, constant-time | Kotlin, constant-time |
@@ -225,9 +226,10 @@ ChaCha20-Poly1305, XChaCha20-Poly1305, X25519, Ed25519, HMAC and HKDF: the count
 nonce sizes, modified tags, bad padding, low-order and non-canonical points and malleable
 signatures that spec vectors miss (`scripts/wycheproof/generate.py` regenerates them). The web
 targets run all of it in Node.js and in headless Chrome.
-P-256 ECDH runs NIST CAVP's 25 KAS ECC CDH primitive vectors, RFC 5903 §8.1 and Wycheproof's
-355 `ecdh_secp256r1_ecpoint` vectors, every invalid-curve and badly encoded point among them
-rejected, and the JVM checks it against JCA's ECDH on random keys.
+P-256 and P-384 ECDH each run NIST CAVP's 25 KAS ECC CDH primitive vectors, RFC 5903 §8.1 and
+§8.2, and Wycheproof's 355 `ecdh_secp256r1_ecpoint` and 790 `ecdh_secp384r1_ecpoint` vectors,
+every invalid-curve and badly encoded point among them rejected, and the JVM checks them against
+JCA's ECDH on random keys.
 ML-KEM-768, ML-KEM-1024, ML-DSA-44 and ML-DSA-87 run a subset of NIST's ACVP vectors (key generation, deterministic
 encapsulation, decapsulation with implicit rejection, both key checks; key generation, signing
 through the external, internal and external-mu interfaces, deterministic and hedged, and
@@ -301,6 +303,6 @@ MIT, see [LICENSE](LICENSE). Ported code keeps its attribution in the source:
 - The test vectors in `crypto/src/commonTest/.../wycheproof/` are Project Wycheproof's,
   Copyright Google LLC, Apache License 2.0 (its `LICENSE` is next to them).
 - The Curve25519 field and point arithmetic follow TweetNaCl and ref10 (both public domain).
-- P-256's point arithmetic follows the complete formulas of Renes, Costello and Batina,
+- P-256's and P-384's point arithmetic follows the complete formulas of Renes, Costello and Batina,
   "Complete addition formulas for prime order elliptic curves" (EUROCRYPT 2016), Algorithms 4
   and 6. Its CDH test vectors are NIST CAVP's (a work of the US government).

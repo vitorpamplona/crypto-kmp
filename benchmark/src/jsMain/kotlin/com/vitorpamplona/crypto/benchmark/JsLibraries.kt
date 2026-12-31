@@ -89,6 +89,7 @@ external object NobleEd25519 {
 @JsNonModule
 external object NobleNist {
     val p256: dynamic
+    val p384: dynamic
 }
 
 @JsModule("@noble/hashes/sha3.js")

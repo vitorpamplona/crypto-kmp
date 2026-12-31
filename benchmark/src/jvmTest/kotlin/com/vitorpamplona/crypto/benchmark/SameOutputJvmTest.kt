@@ -66,6 +66,9 @@ class SameOutputJvmTest {
         assertContentEquals(kmp().p256PublicKey(), bc().p256PublicKey())
         assertContentEquals(kmp().p256SharedSecret(), jca().p256SharedSecret())
         assertContentEquals(kmp().p256SharedSecret(), bc().p256SharedSecret())
+        assertContentEquals(kmp().p384PublicKey(), bc().p384PublicKey())
+        assertContentEquals(kmp().p384SharedSecret(), jca().p384SharedSecret())
+        assertContentEquals(kmp().p384SharedSecret(), bc().p384SharedSecret())
         // Ed25519 signatures are deterministic.
         assertContentEquals(kmp().ed25519Sign(), jca().ed25519Sign())
         assertContentEquals(kmp().ed25519Sign(), bc().ed25519Sign())

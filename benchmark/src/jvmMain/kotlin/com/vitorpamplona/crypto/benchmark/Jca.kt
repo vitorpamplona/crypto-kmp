@@ -72,6 +72,8 @@ class Jca {
     private lateinit var ed25519Signature: ByteArray
     private lateinit var p256Private: PrivateKey
     private lateinit var p256Public: PublicKey
+    private lateinit var p384Private: PrivateKey
+    private lateinit var p384Public: PublicKey
 
     // ML-KEM and ML-DSA are JEP 496 and 497: in JDK 24 and later, and backported to 21.0.13 and
     // 17.0.21. On an older JDK these stay unset and the post-quantum benchmarks fail alone.
@@ -113,6 +115,10 @@ class Jca {
         p256Private = ec.generatePrivate(ECPrivateKeySpec(BigInteger(1, Inputs.p256Private), p256))
         val point = ECPoint(BigInteger(1, Inputs.p256Public.copyOfRange(1, 33)), BigInteger(1, Inputs.p256Public.copyOfRange(33, 65)))
         p256Public = ec.generatePublic(ECPublicKeySpec(point, p256))
+        val p384 = AlgorithmParameters.getInstance("EC").apply { init(ECGenParameterSpec("secp384r1")) }.getParameterSpec(ECParameterSpec::class.java)
+        p384Private = ec.generatePrivate(ECPrivateKeySpec(BigInteger(1, Inputs.p384Private), p384))
+        val point384 = ECPoint(BigInteger(1, Inputs.p384Public.copyOfRange(1, 49)), BigInteger(1, Inputs.p384Public.copyOfRange(49, 97)))
+        p384Public = ec.generatePublic(ECPublicKeySpec(point384, p384))
 
         hasPostQuantum = runCatching { KeyFactory.getInstance("ML-KEM") }.isSuccess
         if (hasPostQuantum) setupPostQuantum()
@@ -176,6 +182,14 @@ class Jca {
         val agreement = KeyAgreement.getInstance("ECDH")
         agreement.init(p256Private)
         agreement.doPhase(p256Public, true)
+        return agreement.generateSecret()
+    }
+
+    @Benchmark
+    fun p384SharedSecret(): ByteArray {
+        val agreement = KeyAgreement.getInstance("ECDH")
+        agreement.init(p384Private)
+        agreement.doPhase(p384Public, true)
         return agreement.generateSecret()
     }
 

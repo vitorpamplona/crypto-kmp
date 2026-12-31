@@ -69,6 +69,10 @@ abstract class CryptoBenchmark(
 
     @Test fun p256SharedSecret() = measure { p256SharedSecret() }
 
+    @Test fun p384PublicKey() = measure { p384PublicKey() }
+
+    @Test fun p384SharedSecret() = measure { p384SharedSecret() }
+
     @Test fun ed25519Sign() = measure { ed25519Sign() }
 
     @Test fun ed25519Verify() = measure { ed25519Verify() }

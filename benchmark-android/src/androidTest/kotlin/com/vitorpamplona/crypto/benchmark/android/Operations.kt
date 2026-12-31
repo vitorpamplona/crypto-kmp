@@ -52,6 +52,10 @@ interface Operations {
 
     fun p256SharedSecret(): ByteArray?
 
+    fun p384PublicKey(): ByteArray?
+
+    fun p384SharedSecret(): ByteArray?
+
     fun ed25519Sign(): ByteArray?
 
     fun ed25519Verify(): Boolean?
@@ -127,6 +131,14 @@ object Inputs {
         hex(
             "04d12dfb5289c8d4f81208b70270398c342296970a0bccb74c736fc7554494bf63" +
                 "56fbf3ca366cc23e8157854c13c58d6aac23f046ada30f8353e74f33039872ab",
+        )
+
+    // RFC 5903 §8.2: the initiator's private key and the responder's public key.
+    val p384Private = hex("099f3c7034d4a2c699884d73a375a67f7624ef7c6b3c0f160647b67414dce655e35b538041e649ee3faef896783ab194")
+    val p384Public =
+        hex(
+            "04e558dbef53eecde3d3fccfc1aea08a89a987475d12fd950d83cfa41732bc509d0d1ac43a0336def96fda41d0774a3571" +
+                "dcfbec7aacf3196472169e838430367f66eebe3c6e70c416dd5f0c68759dd1fff83fa40142209dff5eaad96db9e6386c",
         )
 
     // RFC 8032 §7.1, test 1, and its public key.

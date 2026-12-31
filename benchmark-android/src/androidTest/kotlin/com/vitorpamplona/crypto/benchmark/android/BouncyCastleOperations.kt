@@ -65,6 +65,9 @@ class BouncyCastleOperations : Operations {
     private val p256 = CustomNamedCurves.getByName("secp256r1").let { ECDomainParameters(it.curve, it.g, it.n, it.h) }
     private val p256Private = ECPrivateKeyParameters(BigInteger(1, Inputs.p256Private), p256)
     private val p256Public = ECPublicKeyParameters(p256.curve.decodePoint(Inputs.p256Public), p256)
+    private val p384 = CustomNamedCurves.getByName("secp384r1").let { ECDomainParameters(it.curve, it.g, it.n, it.h) }
+    private val p384Private = ECPrivateKeyParameters(BigInteger(1, Inputs.p384Private), p384)
+    private val p384Public = ECPublicKeyParameters(p384.curve.decodePoint(Inputs.p384Public), p384)
 
     // Post-quantum keys, parsed once from the fixed seeds; one SecureRandom for the randomized operations.
     private val random = SecureRandom()
@@ -134,6 +137,14 @@ class BouncyCastleOperations : Operations {
             .getEncoded(false)
 
     override fun p256SharedSecret(): ByteArray = BigIntegers.asUnsignedByteArray(32, ECDHBasicAgreement().apply { init(p256Private) }.calculateAgreement(p256Public))
+
+    override fun p384PublicKey(): ByteArray =
+        p384.g
+            .multiply(p384Private.d)
+            .normalize()
+            .getEncoded(false)
+
+    override fun p384SharedSecret(): ByteArray = BigIntegers.asUnsignedByteArray(48, ECDHBasicAgreement().apply { init(p384Private) }.calculateAgreement(p384Public))
 
     override fun ed25519Sign() =
         ByteArray(Ed25519.SIGNATURE_SIZE).also {

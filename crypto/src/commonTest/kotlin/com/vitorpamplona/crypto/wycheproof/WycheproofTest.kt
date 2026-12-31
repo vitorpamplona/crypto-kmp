@@ -27,6 +27,7 @@ import com.vitorpamplona.crypto.chacha.XChaCha20Poly1305
 import com.vitorpamplona.crypto.curve25519.Ed25519
 import com.vitorpamplona.crypto.curve25519.X25519
 import com.vitorpamplona.crypto.ec.P256
+import com.vitorpamplona.crypto.ec.P384
 import com.vitorpamplona.crypto.hexToByteArray
 import com.vitorpamplona.crypto.kdf.Hkdf
 import com.vitorpamplona.crypto.mac.MacInstance
@@ -104,6 +105,13 @@ class WycheproofTest {
         run(ECDH_P256_VECTORS) { (public, private, shared) ->
             val scalar = private.dropWhile { it == 0.toByte() }.toByteArray()
             outcome(shared) { P256.dh(ByteArray(32 - scalar.size) + scalar, public) }
+        }
+
+    @Test
+    fun ecdhP384() =
+        run(ECDH_P384_VECTORS) { (public, private, shared) ->
+            val scalar = private.dropWhile { it == 0.toByte() }.toByteArray()
+            outcome(shared) { P384.dh(ByteArray(48 - scalar.size) + scalar, public) }
         }
 
     @Test
