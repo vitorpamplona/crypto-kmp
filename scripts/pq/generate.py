@@ -325,23 +325,30 @@ def wycheproof_hpke(src, header):
         "Copyright Google LLC and the Wycheproof contributors, Apache License 2.0 (see ../wycheproof/LICENSE)."])
 
 
+HPKE_PQ_KEMS = {0x647a: "XWING", 0x0042: "ML_KEM_1024"}
+
+
 def hpke_pq(src, header):
     d, dh = load(src, "hpke-pq-test-vectors.json")
-    rows = []
+    rows = {kem: [] for kem in HPKE_PQ_KEMS}
     for v in d:
-        # X-Wing (0x647a) with a two-stage HKDF (0x0001..0x0003); the SHAKE KDFs are single-stage.
-        if v["mode"] != 0 or v["kem_id"] != 0x647a or v["kdf_id"] not in (1, 2, 3):
+        # The KEMs here with a two-stage HKDF (0x0001..0x0003); the SHAKE KDFs are single-stage.
+        if v["mode"] != 0 or v["kem_id"] not in rows or v["kdf_id"] not in (1, 2, 3):
             continue
         e = v["encryptions"][0]
         x = v["exports"][0]
-        rows.append([str(v["kdf_id"]), str(v["aead_id"]), v["ikmR"], v["skRm"], h(v["pkRm"]), v["ikmE"],
-                     h(v["enc"]), v["shared_secret"], v["info"], e["aad"], e["pt"], e["ct"],
-                     x["exporter_context"], str(x["L"]), x["exported_value"]])
+        rows[v["kem_id"]].append([
+            str(v["kdf_id"]), str(v["aead_id"]), v["ikmR"], v["skRm"], h(v["pkRm"]), v["ikmE"],
+            h(v["enc"]), v["shared_secret"], v["info"], e["aad"], e["pt"], e["ct"],
+            x["exporter_context"], str(x["L"]), x["exported_value"],
+        ])
     write(header, "HpkePqVectors.kt", [
-        ("HPKE_BASE_XWING_VECTORS",
-         "kdf|aead|ikmR|skR|pkR|ikmE|enc|sharedSecret|info|aad|pt|ct|exporterContext|L|exported", rows),
-    ], ["draft-ietf-hpke-pq test vectors, base mode with X-Wing (0x647a) and a two-stage KDF, first",
-        "encryption and first export each, from hpkewg/hpke-pq test-vectors.json (sha256 %s)." % dh])
+        ("HPKE_BASE_%s_VECTORS" % name,
+         "kdf|aead|ikmR|skR|pkR|ikmE|enc|sharedSecret|info|aad|pt|ct|exporterContext|L|exported", rows[kem])
+        for kem, name in HPKE_PQ_KEMS.items()
+    ], ["draft-ietf-hpke-pq test vectors, base mode with X-Wing (0x647a) and ML-KEM-1024 (0x0042) and a",
+        "two-stage KDF, first encryption and first export each, from hpkewg/hpke-pq test-vectors.json",
+        "(sha256 %s)." % dh])
 
 
 def main(src):

@@ -105,6 +105,12 @@ interface Operations {
 
     fun hpkeXWingOpen(): ByteArray? = null
 
+    fun hpkeMlKem1024DeriveKeyPair(): ByteArray? = null
+
+    fun hpkeMlKem1024Seal(): ByteArray? = null
+
+    fun hpkeMlKem1024Open(): ByteArray? = null
+
     fun hpkeX25519Seal(): ByteArray? = null
 
     fun hpkeX25519Open(): ByteArray? = null

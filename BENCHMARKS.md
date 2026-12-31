@@ -689,6 +689,30 @@ The phone is a Xiaomi 23122PCD1G (Snapdragon 7s Gen 2, Android 16): medians of `
 after Microbenchmark's warm-up. There it takes 0.78-0.83× of Bouncy Castle's time; the
 provider has no ML-DSA-87.
 
+### HPKE with ML-KEM-1024
+
+Measured with ML-KEM-1024, on the same machine and settings: µs per operation for a 64-byte message
+with HKDF-SHA256 and AES-128-GCM, against Bouncy Castle 1.87.
+
+| | crypto-kmp | Bouncy Castle |
+|---|---:|---:|
+| JVM, DeriveKeyPair | 29.4 | 31.7 |
+| JVM, seal | 37.1 | 43.5 |
+| JVM, open | 58.7 | 49.8 |
+| Android phone, DeriveKeyPair | 131 | 193 |
+| Android phone, seal | 190 | 247 |
+| Android phone, open | 281 | 282 |
+| Kotlin/JS, DeriveKeyPair | 95.3 | — |
+| Kotlin/JS, seal | 656 | — |
+| Kotlin/JS, open | 706 | — |
+| Kotlin/Wasm, DeriveKeyPair | 55.9 | — |
+| Kotlin/Wasm, seal | 85.4 | — |
+| Kotlin/Wasm, open | 130 | — |
+
+Open takes HPKE's 64-byte private key and expands it on every call, while Bouncy Castle keeps the
+expanded keys; the overload that takes an `MlKem1024.DecapsulationKey` skips that too (not measured
+here).
+
 ### Android and Apple: not measured
 
 There is no device here, and Microbenchmark refuses an emulator. `:benchmark-android` has every

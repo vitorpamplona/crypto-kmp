@@ -225,15 +225,21 @@ public final class com/vitorpamplona/crypto/hpke/Hpke {
 	public final fun getAead ()Lcom/vitorpamplona/crypto/hpke/HpkeAead;
 	public final fun getKdf ()Lcom/vitorpamplona/crypto/hpke/HpkeKdf;
 	public final fun getKem ()Lcom/vitorpamplona/crypto/hpke/HpkeKem;
+	public final fun open ([BLcom/vitorpamplona/crypto/mlkem/MlKem1024$DecapsulationKey;[B[B[B)[B
 	public final fun open ([BLcom/vitorpamplona/crypto/xwing/XWing$PrivateKey;[B[B[B)[B
 	public final fun open ([B[B[B[B[B)[B
+	public final fun openOrNull ([BLcom/vitorpamplona/crypto/mlkem/MlKem1024$DecapsulationKey;[B[B[B)[B
 	public final fun openOrNull ([BLcom/vitorpamplona/crypto/xwing/XWing$PrivateKey;[B[B[B)[B
 	public final fun openOrNull ([B[B[B[B[B)[B
 	public final fun publicKey ([B)[B
+	public final fun seal (Lcom/vitorpamplona/crypto/mlkem/MlKem1024$EncapsulationKey;[B[B[B)Lcom/vitorpamplona/crypto/hpke/HpkeSealed;
 	public final fun seal (Lcom/vitorpamplona/crypto/xwing/XWing$PublicKey;[B[B[B)Lcom/vitorpamplona/crypto/hpke/HpkeSealed;
 	public final fun seal ([B[B[B[B)Lcom/vitorpamplona/crypto/hpke/HpkeSealed;
+	public final fun setupReceiver ([BLcom/vitorpamplona/crypto/mlkem/MlKem1024$DecapsulationKey;[B)Lcom/vitorpamplona/crypto/hpke/HpkeContext;
 	public final fun setupReceiver ([BLcom/vitorpamplona/crypto/xwing/XWing$PrivateKey;[B)Lcom/vitorpamplona/crypto/hpke/HpkeContext;
 	public final fun setupReceiver ([B[B[B)Lcom/vitorpamplona/crypto/hpke/HpkeContext;
+	public final fun setupSender (Lcom/vitorpamplona/crypto/mlkem/MlKem1024$EncapsulationKey;[B)Lkotlin/Pair;
+	public final fun setupSender (Lcom/vitorpamplona/crypto/mlkem/MlKem1024$EncapsulationKey;[B[B)Lkotlin/Pair;
 	public final fun setupSender (Lcom/vitorpamplona/crypto/xwing/XWing$PublicKey;[B)Lkotlin/Pair;
 	public final fun setupSender (Lcom/vitorpamplona/crypto/xwing/XWing$PublicKey;[B[B)Lkotlin/Pair;
 	public final fun setupSender ([B[B)Lkotlin/Pair;
@@ -273,6 +279,7 @@ public final class com/vitorpamplona/crypto/hpke/HpkeKdf : java/lang/Enum {
 
 public final class com/vitorpamplona/crypto/hpke/HpkeKem : java/lang/Enum {
 	public static final field DHKEM_X25519_HKDF_SHA256 Lcom/vitorpamplona/crypto/hpke/HpkeKem;
+	public static final field ML_KEM_1024 Lcom/vitorpamplona/crypto/hpke/HpkeKem;
 	public static final field XWING Lcom/vitorpamplona/crypto/hpke/HpkeKem;
 	public final fun getEncSize ()I
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;

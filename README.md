@@ -84,7 +84,7 @@ commit it. Version 2.1.1 is on Nostr only; Maven Central has up to 2.1.0 and eve
 | ML-DSA-44 (FIPS 204, pure, hedged or deterministic, `MlDsa44`) | `mldsa` | JCA on Java 21+ (sign; verify of a byte-array key, as a parsed key verifies faster on Kotlin; empty context), Android's Conscrypt (verify), else Kotlin, constant-time | Kotlin, constant-time | Kotlin, constant-time | Kotlin, constant-time |
 | ML-DSA-87 (FIPS 204, pure, hedged or deterministic, `MlDsa87`) | `mldsa` | Kotlin, constant-time | Kotlin, constant-time | Kotlin, constant-time | Kotlin, constant-time |
 | X-Wing (draft-connolly-cfrg-xwing-kem-06, `XWing`) | `xwing` | on the ML-KEM and X25519 above | Kotlin | Kotlin | Kotlin |
-| HPKE base mode (RFC 9180; DHKEM(X25519) or X-Wing, HKDF-SHA256/384/512, AES-GCM, ChaCha20-Poly1305, export-only) | `hpke` | on the above | on the above | on the above | on the above |
+| HPKE base mode (RFC 9180; DHKEM(X25519), X-Wing or ML-KEM-1024, HKDF-SHA256/384/512, AES-GCM, ChaCha20-Poly1305, export-only) | `hpke` | on the above | on the above | on the above | on the above |
 | Secure random (`RandomInstance`) | `random` | `java.security.SecureRandom` | `SecRandomCopyBytes` | `getrandom(2)` | `crypto.getRandomValues` |
 
 Packages are under `com.vitorpamplona.crypto`.
@@ -237,7 +237,8 @@ verification) and of Wycheproof's `mlkem_768_*`, `mlkem_1024_*`, `mldsa_44_*` an
 malleable ciphertexts, invalid hint encodings, infinity-norm violations, malformed keys);
 `scripts/pq/generate.py` picks the subset and replaces large expected outputs by their SHA-256.
 X-Wing runs the vectors of draft-connolly-cfrg-xwing-kem-06, HPKE the RFC 9180 base-mode
-DHKEM(X25519) vectors for every KDF and AEAD pair, and SHA-3 the FIPS 202 examples. The
+DHKEM(X25519) vectors for every KDF and AEAD pair and draft-ietf-hpke-pq's for X-Wing and
+ML-KEM-1024, and SHA-3 the FIPS 202 examples. The
 compression and decomposition helpers are checked against the FIPS formulas across `Z_q`.
 Each primitive also has negative tests (tampered tags, bad padding, wrong sizes, low-order and
 non-canonical points), and JVM tests compare AES, ChaCha20-Poly1305, X25519, Ed25519, SHA and

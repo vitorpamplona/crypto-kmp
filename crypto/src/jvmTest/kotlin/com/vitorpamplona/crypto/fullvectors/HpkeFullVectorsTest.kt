@@ -26,14 +26,15 @@ import com.vitorpamplona.crypto.hpke.HpkeContext
 import com.vitorpamplona.crypto.hpke.HpkeKdf
 import com.vitorpamplona.crypto.hpke.HpkeKem
 import com.vitorpamplona.crypto.kdf.Hkdf
+import com.vitorpamplona.crypto.mlkem.MlKem1024
 import com.vitorpamplona.crypto.xwing.XWing
 import kotlin.test.Test
 
 /**
  * X-Wing (draft-connolly-cfrg-xwing-kem's vectors, unchanged from -05 to -11), HPKE base mode
  * (every RFC 9180 vector the library's suites cover, every encryption and export; the X-Wing
- * rows of draft-ietf-hpke-pq; Wycheproof's hpke_x25519 encap, decrypt and sequence files) and
- * Wycheproof's HKDF-SHA256/384/512.
+ * and ML-KEM-1024 rows of draft-ietf-hpke-pq; Wycheproof's hpke_x25519 encap, decrypt and
+ * sequence files) and Wycheproof's HKDF-SHA256/384/512.
  */
 class HpkeFullVectorsTest {
     @Test
@@ -99,7 +100,7 @@ class HpkeFullVectorsTest {
         val pkR = v.bytes("pkRm")
         var sender: HpkeContext? = null
         var receiver: HpkeContext? = null
-        // X-Wing: a second pair of contexts from the parsed keys, which must match the first.
+        // X-Wing and ML-KEM-1024: a second pair of contexts from the parsed keys, which must match the first.
         var parsedSender: HpkeContext? = null
         var parsedReceiver: HpkeContext? = null
         s.check("$id setup") {
@@ -111,7 +112,12 @@ class HpkeFullVectorsTest {
                 diff("skEm", skE, v.str("skEm"))?.let { return@check it }
                 diff("pkEm", pkE, v.str("pkEm"))?.let { return@check it }
             } else {
-                diff("shared_secret", XWing.decapsulate(skR, v.bytes("enc")), v.str("shared_secret"))?.let { return@check it }
+                val sharedSecret =
+                    when (hpke.kem) {
+                        HpkeKem.ML_KEM_1024 -> MlKem1024.decapsulate(MlKem1024.decapsulationKeyFromSeed(skR), v.bytes("enc"))
+                        else -> XWing.decapsulate(skR, v.bytes("enc"))
+                    }
+                diff("shared_secret", sharedSecret, v.str("shared_secret"))?.let { return@check it }
             }
             val (enc, ctx) = hpke.setupSender(pkR, info, v.bytes("ikmE"))
             diff("enc", enc, v.str("enc"))?.let { return@check it }
@@ -122,6 +128,12 @@ class HpkeFullVectorsTest {
                 diff("enc (parsed key)", enc2, v.str("enc"))?.let { return@check it }
                 parsedSender = ctx2
                 parsedReceiver = hpke.setupReceiver(v.bytes("enc"), XWing.PrivateKey.fromBytes(skR), info)
+            }
+            if (hpke.kem == HpkeKem.ML_KEM_1024) {
+                val (enc2, ctx2) = hpke.setupSender(MlKem1024.EncapsulationKey.fromBytes(pkR), info, v.bytes("ikmE"))
+                diff("enc (parsed key)", enc2, v.str("enc"))?.let { return@check it }
+                parsedSender = ctx2
+                parsedReceiver = hpke.setupReceiver(v.bytes("enc"), MlKem1024.decapsulationKeyFromSeed(skR), info)
             }
             null
         }
