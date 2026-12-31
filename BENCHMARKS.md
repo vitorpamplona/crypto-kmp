@@ -76,7 +76,7 @@ device, plugged in and unlocked, and refuses an emulator:
 
 The results land in `benchmark-android/build/outputs/connected_android_test_additional_output/`.
 CI runs it on emulators in dry-run mode only, to check every benchmark runs and that the
-libraries agree on the bytes; there are no Android numbers here yet.
+libraries agree on the bytes; the only Android numbers here yet are Argon2id's, below.
 
 ### P-256 ECDH
 
@@ -145,6 +145,26 @@ on this machine:
 
 On the JVM that is with both curves in use: the point formulas call one of two fields then, and
 with P-256 alone the cost was about 1%.
+
+### Argon2id
+
+Measured separately, on another machine (Apple M4, macOS; JetBrains Runtime 25.0.4.1), so its times
+don't compare with the tables above: **milliseconds** per operation for 19 MiB, two iterations and
+one lane, 3 warm-up and 5 measured one-second iterations, against Bouncy Castle 1.87, noble 2.4 and
+node:crypto. Every library returns the same bytes.
+
+| | crypto-kmp | Bouncy Castle | noble | node:crypto |
+|---|---:|---:|---:|---:|
+| JVM | 17.0 | 16.8 | — | — |
+| Android phone | 55.3 | 67.4 | — | — |
+| Kotlin/JS | 94.6 | — | 90.2 | 14.8 |
+| Kotlin/Wasm | 43.6 | — | — | — |
+
+On the JVM it is level with Bouncy Castle (its error bar was ±3.0 ms), and on Kotlin/JS within 5% of
+noble: the memory is an `IntArray` there and the 64-bit arithmetic is built from `Math.imul`, with no
+emulated `Long` in the loop. The phone is a Xiaomi 23122PCD1G (Snapdragon 7s Gen 2, Android 16), its row
+the median of 50 runs of `:benchmark-android` after Microbenchmark's warm-up. Linux and Apple are not
+measured yet.
 
 ## What the numbers say
 

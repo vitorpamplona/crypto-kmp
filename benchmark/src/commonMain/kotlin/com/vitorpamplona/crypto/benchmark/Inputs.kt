@@ -56,6 +56,12 @@ object Inputs {
     // RFC 8032 §7.1, test 1.
     val ed25519Seed = hex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
 
+    // Argon2id: OWASP's 19 MiB, two iterations and one lane.
+    val password = "correct horse battery staple".encodeToByteArray()
+    val argon2Salt = ByteArray(16) { (it + 8).toByte() }
+    const val ARGON2_MEMORY_KIB = 19456
+    const val ARGON2_ITERATIONS = 2
+
     // Post-quantum: fixed seeds, so key generation is the same work (and the same keys) in
     // every library that takes a seed. ML-KEM's is d || z.
     val mlKemSeed = ByteArray(64) { (it + 4).toByte() }

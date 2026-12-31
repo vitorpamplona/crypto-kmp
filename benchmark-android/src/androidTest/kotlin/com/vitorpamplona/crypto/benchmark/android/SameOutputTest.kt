@@ -55,6 +55,7 @@ class SameOutputTest {
 
     @Test
     fun aeads() {
+        same { argon2id() }
         same { aesGcm1k() }
         same { aesGcm16k() }
         same { chaChaPoly1k() }

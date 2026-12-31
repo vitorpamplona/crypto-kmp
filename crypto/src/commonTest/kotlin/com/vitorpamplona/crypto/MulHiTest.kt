@@ -24,7 +24,10 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** [mulHi] and its 32-bit form [mulHi32] (the JS actual, tested here on every target) against `Long`. */
+/**
+ * [mulHi], its 32-bit form [mulHi32] (the JS actual, tested here on every target) and the unsigned
+ * [mulHiUnsigned] against `Long`.
+ */
 class MulHiTest {
     private fun reference(
         a: Int,
@@ -38,6 +41,8 @@ class MulHiTest {
         val expected = reference(a, b)
         assertEquals(expected, mulHi32(a, b), "mulHi32($a, $b)")
         assertEquals(expected, mulHi(a, b), "mulHi($a, $b)")
+        val unsigned = ((a.toUInt().toULong() * b.toUInt().toULong()) shr 32).toInt()
+        assertEquals(unsigned, mulHiUnsigned(a, b), "mulHiUnsigned($a, $b)")
     }
 
     @Test

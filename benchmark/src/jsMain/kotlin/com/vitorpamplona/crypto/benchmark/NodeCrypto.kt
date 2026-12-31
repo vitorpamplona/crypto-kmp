@@ -96,6 +96,19 @@ class NodeCrypto {
     @Benchmark
     fun hkdfSha256(): Any = nodeCrypto.hkdfSync("sha256", Inputs.hmacKey, Inputs.aad, Inputs.aad, 32)
 
+    // With the post-quantum algorithms, in Node 24.7.
+    @Benchmark
+    fun argon2id(): Any {
+        val options = js("({})")
+        options.message = Inputs.password
+        options.nonce = Inputs.argon2Salt
+        options.memory = Inputs.ARGON2_MEMORY_KIB
+        options.passes = Inputs.ARGON2_ITERATIONS
+        options.parallelism = 1
+        options.tagLength = 32
+        return nodeCrypto.argon2Sync("argon2id", options)
+    }
+
     @Benchmark
     fun aesGcm1k(): Any = aead("aes-256-gcm", Inputs.aesKey, Inputs.message1k)
 

@@ -13,8 +13,11 @@ anything else) can hash, MAC and encrypt without pulling in a Nostr library.
 
 - `crypto/` — the library, in `com.vitorpamplona.crypto.*`: `sha2` (SHA-1/256/512, `sha256()`,
   `Sha256Midstate`, the JVM `Sha256Pool`), `digest` (`DigestInstance`, RIPEMD-160, Keccak), `mac`
-  (`MacInstance`, HMAC), `kdf` (`Hkdf`), `aes` (`AESGCM`, `AESCBC`), `chacha` (ChaCha20,
-  Poly1305, ChaCha20-Poly1305, XChaCha20-Poly1305), `curve25519` (X25519, Ed25519), `ec` (P-256
+  (`MacInstance`, HMAC), `kdf` (`Hkdf`, `Argon2id`: `Argon2idFill` over the `expect class
+  Argon2Memory`, `Argon2Memory64` on a `LongArray` everywhere but Kotlin/JS, `Argon2Memory32` in
+  `portableMain` on an `IntArray` there), `blake2` (`Blake2b`, internal: Argon2's hash), `aes`
+  (`AESGCM`, `AESCBC`), `chacha` (ChaCha20, Poly1305, ChaCha20-Poly1305, XChaCha20-Poly1305),
+  `curve25519` (X25519, Ed25519), `ec` (P-256
   and P-384 ECDH: `P256` and `P384`, over `EcCurve`, the group law both share, and `P256Field` and
   `P384Field`, room for ECDSA later), `sha3`
   (SHA3-256/512, SHAKE128/256 over an unrolled Keccak-f[1600], the `expect class Keccak`:
@@ -46,8 +49,8 @@ anything else) can hash, MAC and encrypt without pulling in a Nostr library.
   GCM) and `portableMain` (the Kotlin digests, HMAC, AES-CBC and bitsliced `AesGcmKey` for the
   targets with no platform library). `portableMain` is above `linuxMain` (`getrandom`), `jsMain`
   and `wasmJsMain` (`crypto.getRandomValues`); those three bring only their entropy source,
-  `mul64`, `mulHi` and `montgomeryMul`, and their `Keccak` typealias (`Keccak32` on JS,
-  `Keccak64` elsewhere).
+  `mul64`, `mulHi` and `montgomeryMul`, and their `Keccak` and `Argon2Memory` typealiases
+  (`Keccak32` and `Argon2Memory32` on JS, `Keccak64` and `Argon2Memory64` elsewhere).
 - `benchmark/` — not published: kotlinx-benchmark against JCA and Bouncy Castle (JVM) and noble,
   TweetNaCl and node:crypto (JS), plus Wasm; results and the improvement list in `BENCHMARKS.md`.
   Its dependencies stay in that module; its tests check every library gives the same bytes.
@@ -58,6 +61,9 @@ anything else) can hash, MAC and encrypt without pulling in a Nostr library.
   the generated `Wycheproof*.kt` by hand. `scripts/cavp/generate_ecdh.py` does the same for NIST
   CAVP's P-256 and P-384 CDH vectors (`CavpP256Vectors.kt`, `CavpP384Vectors.kt`), and
   `scripts/pq/generate.py` for the ML-KEM, ML-DSA, X-Wing and HPKE vectors (`pqvectors/`).
+  `scripts/argon2/generate.py` downloads and pins the
+  published Argon2id and BLAKE2b vectors, and `scripts/argon2/derive.py` computes the cases they leave
+  out with two other implementations that have to agree.
 - `scripts/pq/fetch.py` — downloads the full official corpus (ACVP, CAVP, Wycheproof, CCTV,
   XKCP, the X-Wing and HPKE drafts) at pinned commits and checks every file against
   `scripts/pq/vectors.sha256`; `./gradlew :crypto:fullVectorsTest -PpqVectorsDir=<dir>` (JVM,
@@ -74,6 +80,9 @@ anything else) can hash, MAC and encrypt without pulling in a Nostr library.
   caller decides whether to log.
 - **Constant time** for anything that touches secrets: no table lookups or branches indexed by
   key or data (see `AesBitsliced`, `Ghash`), and compare MACs and tags with `equalsConstantTime`.
+  The one exception is which memory block Argon2id reads from the second half of its first pass on:
+  RFC 9106 §3.4.1.3 derives it from the password, so no correct implementation avoids it. The
+  arithmetic on the blocks keeps to the rule, and `Argon2id`'s KDoc and the README say so.
   Multiply secret `Long`s with `mul64`, not `*`: Kotlin/JS emulates `Long`, and its `*` branches
   on the values (zero, sign, size). Its add, subtract, bitwise ops and constant shifts are
   branch-free; `shr` by 32 or more tests the sign, so prefer `ushr` there. Widening tests the

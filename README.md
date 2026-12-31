@@ -71,6 +71,7 @@ commit it. Version 2.1.1 is on Nostr only; Maven Central has up to 2.1.0 and eve
 | RIPEMD-160 (`RIPEMD160Digest`), Keccak (`KeccakDigest`) | `digest` | Kotlin | Kotlin | Kotlin | Kotlin |
 | HMAC-SHA1 / HMAC-SHA256 / HMAC-SHA384 / HMAC-SHA512 (`MacInstance`) | `mac` | JCA | CommonCrypto | Kotlin | Kotlin |
 | HKDF (RFC 5869) and TLS 1.3 `expandLabel` | `kdf` | on `MacInstance` | on `MacInstance` | on `MacInstance` | on `MacInstance` |
+| Argon2id (RFC 9106, `Argon2id`) | `kdf` | Kotlin | Kotlin | Kotlin | Kotlin |
 | AES-GCM (any nonce length, 128-bit tag) | `aes` | JCA | CommonCrypto AES-CTR, Kotlin GHASH (constant-time) | Kotlin, constant-time | Kotlin, constant-time |
 | AES-CBC with PKCS#7 | `aes` | JCA | CommonCrypto | Kotlin, constant-time | Kotlin, constant-time |
 | ChaCha20, Poly1305 | `chacha` | Kotlin | Kotlin | Kotlin | Kotlin |
@@ -114,8 +115,9 @@ async-only (they return a `Promise`), so they can't sit behind this synchronous 
 no 64-bit integers and emulates `Long`, which makes the 64-bit arithmetic of SHA-512, GHASH,
 Poly1305 and Curve25519 slower there than anywhere else: an X25519 or Ed25519 operation takes tens
 of milliseconds in Node.js. SHA-3, SHAKE and the ML-KEM and ML-DSA arithmetic avoid `Long` there:
-Kotlin/JS gets a 32-bit Keccak-f[1600] and Montgomery products built from `Math.imul`. Kotlin/Wasm
-runs 64-bit arithmetic natively, so prefer `wasmJs` where the others are on a hot path. The emulated `Long` multiply also branches on its operands, so every
+Kotlin/JS gets a 32-bit Keccak-f[1600] and Montgomery products built from `Math.imul`, and Argon2id
+a 32-bit core of its own. Kotlin/Wasm runs 64-bit arithmetic natively, so prefer `wasmJs` where the
+others are on a hot path. The emulated `Long` multiply also branches on its operands, so every
 product of secrets here goes through a branch-free multiply on Kotlin/JS instead.
 
 ## Usage
@@ -131,6 +133,7 @@ import com.vitorpamplona.crypto.hpke.Hpke
 import com.vitorpamplona.crypto.hpke.HpkeAead
 import com.vitorpamplona.crypto.hpke.HpkeKdf
 import com.vitorpamplona.crypto.hpke.HpkeKem
+import com.vitorpamplona.crypto.kdf.Argon2id
 import com.vitorpamplona.crypto.kdf.Hkdf
 import com.vitorpamplona.crypto.mac.MacInstance
 import com.vitorpamplona.crypto.mldsa.MlDsa44
@@ -153,6 +156,11 @@ val helloHash = transcript.copy().digest() // transcript carries on
 
 val hkdf = Hkdf() // HMAC-SHA256
 val okm = hkdf.expand(hkdf.extract(ikm, salt), info, 42)
+
+// A key from a password: slow, and 64 MiB of memory, on purpose. Keep the salt and the parameters
+// with whatever the key protects; the same ones give the same key.
+val salted = RandomInstance.bytes(16)
+val passwordKey = Argon2id.derive(password.encodeToByteArray(), salted, memoryKiB = 65536, iterations = 3, parallelism = 4)
 
 // One key per algorithm, and a fresh nonce for every message: never encrypt twice
 // under the same key and nonce.
@@ -208,6 +216,14 @@ Every platform accepts and rejects the same inputs, with the same exceptions:
 - `DigestInstance` and `MacInstance` take the algorithms in the table above, by their JCA names
   (case-insensitive), and throw `IllegalArgumentException` for any other.
 
+`Argon2id.derive` takes any password, the empty one included, and uses its bytes as they are; it
+throws `IllegalArgumentException` for parameters outside RFC 9106's limits, a salt under 8 bytes or
+memory over 8 GiB. Memory the device can't provide fails with the platform's own error, so choose
+parameters its slowest device can afford, and never take them from someone you don't trust. Its
+lanes run one after the other, so `parallelism` changes the result, not the time. From the second
+half of its first pass on, Argon2id reads memory at addresses that depend on the password: RFC 9106
+defines it that way, and it is the one primitive here whose memory accesses are not constant-time.
+
 An `AESGCM` instance holds one key and one nonce, so it encrypts once: a second `encrypt` throws
 `IllegalStateException` instead of reusing the nonce. Decrypt with it as often as needed. That
 guard only sees one instance: two instances built from the same key and nonce still reuse it, so
@@ -244,6 +260,12 @@ X-Wing runs the vectors of draft-connolly-cfrg-xwing-kem-06, HPKE the RFC 9180 b
 DHKEM(X25519) vectors for every KDF and AEAD pair and draft-ietf-hpke-pq's for X-Wing and
 ML-KEM-1024, and SHA-3 the FIPS 202 examples. The
 compression and decomposition helpers are checked against the FIPS formulas across `Z_q`.
+Argon2id runs RFC 9106 §5.3, with the memory after each pass, and the published vectors of the
+reference implementation, golang.org/x/crypto and libsodium; `scripts/argon2/derive.py` adds what
+those leave out (the least memory, short and long outputs, empty, blank, long and non-ASCII
+passwords), each answer computed with the reference C code and with OpenSSL. BLAKE2b, which Argon2
+is built on and which is internal, runs RFC 7693 Appendix A and its authors' known answers, and the
+JVM compares Argon2id with Bouncy Castle on random inputs.
 Each primitive also has negative tests (tampered tags, bad padding, wrong sizes, low-order and
 non-canonical points), and JVM tests compare AES, ChaCha20-Poly1305, X25519, Ed25519, SHA and
 HMAC with JCA on random inputs.
@@ -302,6 +324,10 @@ MIT, see [LICENSE](LICENSE). Ported code keeps its attribution in the source:
 - Poly1305 follows Andrew Moon's poly1305-donna-32 (public domain / MIT).
 - ML-KEM and ML-DSA follow the pq-crystals Kyber and Dilithium reference implementations
   (public domain / CC0).
+- The Argon2id test vectors in `crypto/src/commonTest/.../kdf/` and `crypto/src/jvmTest/.../kdf/` are
+  RFC 9106's, the Argon2 reference implementation's (CC0 / Apache License 2.0), golang.org/x/crypto's
+  (Copyright 2009 The Go Authors, BSD 3-clause) and libsodium's (Copyright (c) 2013-2026 Frank Denis,
+  ISC); the BLAKE2b ones in `.../blake2/` are the BLAKE2 authors' (CC0).
 - The test vectors in `crypto/src/commonTest/.../pqvectors/` are NIST ACVP's (a work of the US
   government), Project Wycheproof's (Apache License 2.0), draft-connolly-cfrg-xwing-kem-06's and
   RFC 9180's.
