@@ -32,7 +32,7 @@ import com.vitorpamplona.crypto.random.RandomInstance
  * the 32-byte big-endian x-coordinate of the shared point.
  *
  * Every platform runs the same pure-Kotlin code: [P256Field]'s Montgomery arithmetic and
- * [P256Point]'s complete addition formulas, with a fixed-window scalar multiplication for [dh]
+ * [EcCurve]'s complete addition formulas, with a fixed-window scalar multiplication for [dh]
  * and a comb over a table built once for the generator for [publicFromPrivate]. None of it
  * branches on or indexes by the private scalar, but, being pure Kotlin, it carries no hardware
  * constant-time guarantee.
@@ -53,19 +53,24 @@ public object P256 {
     /** Size of a shared secret: the x-coordinate. */
     public const val SHARED_SECRET_LENGTH: Int = 32
 
-    /** n, the order of the group G generates (SEC 2 §2.4.2), big-endian. */
-    private val ORDER = hex("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551")
+    /** The group and its operations; internal so that tests reach the group law. b and G are in the Montgomery domain. */
+    internal val curve =
+        EcCurve(
+            name = "P-256",
+            field = P256Field,
+            b = longArrayOf(0x29c4bddfL, 0xd89cdf62L, 0x78843090L, 0xacf005cdL, 0xf7212ed6L, 0xe5a220abL, 0x04874834L, 0xdc30061dL),
+            gx = longArrayOf(0x18a9143cL, 0x79e730d4L, 0x5fedb601L, 0x75ba95fcL, 0x77622510L, 0x79fb732bL, 0xa53755c6L, 0x18905f76L),
+            gy = longArrayOf(0xce95560aL, 0xddf25357L, 0xba19e45cL, 0x8b4ab8e4L, 0xdd21f325L, 0xd2e88688L, 0x25885d85L, 0x8571ff18L),
+            order = "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551",
+        )
 
     /**
      * A new key pair: a private scalar drawn uniformly from [1, n-1] by [RandomInstance], by
      * rejection (a 32-byte draw falls outside about once in 2^32), and its public key.
      */
     public fun generateKeyPair(): P256KeyPair {
-        while (true) {
-            val privateKey = RandomInstance.bytes(PRIVATE_KEY_LENGTH)
-            if (isValidScalar(privateKey)) return P256KeyPair(privateKey, publicFromPrivate(privateKey))
-            privateKey.fill(0)
-        }
+        val privateKey = curve.randomScalar()
+        return P256KeyPair(privateKey, publicFromPrivate(privateKey))
     }
 
     /**
@@ -75,15 +80,7 @@ public object P256 {
      * @return 65-byte public key, 0x04 ‖ X ‖ Y
      * @throws IllegalArgumentException if [privateKey] is not 32 bytes or not in [1, n-1]
      */
-    public fun publicFromPrivate(privateKey: ByteArray): ByteArray {
-        requireScalar(privateKey)
-        val point = P256Point.generatorMult(privateKey)
-        val out = ByteArray(PUBLIC_KEY_LENGTH)
-        out[0] = 0x04
-        toAffine(point, out, 1, withY = true)
-        point.wipe()
-        return out
-    }
+    public fun publicFromPrivate(privateKey: ByteArray): ByteArray = curve.publicFromPrivate(privateKey)
 
     /**
      * ECDH: the x-coordinate of [privateKey]·[peerPublicKey] (RFC 8446 §7.4.2).
@@ -100,87 +97,7 @@ public object P256 {
     public fun dh(
         privateKey: ByteArray,
         peerPublicKey: ByteArray,
-    ): ByteArray {
-        requireScalar(privateKey)
-        val peer = decodePoint(peerPublicKey)
-        val shared = P256Point.scalarMult(privateKey, peer)
-        // Unreachable for a valid scalar and point (prime order), checked all the same.
-        require(P256Field.isZero(shared.z) == 0) { "P-256 shared point is the point at infinity" }
-        val out = ByteArray(SHARED_SECRET_LENGTH)
-        toAffine(shared, out, 0, withY = false)
-        shared.wipe()
-        return out
-    }
-
-    private fun requireScalar(privateKey: ByteArray) {
-        require(privateKey.size == PRIVATE_KEY_LENGTH) { "P-256 private key must be $PRIVATE_KEY_LENGTH bytes, was ${privateKey.size}" }
-        require(isValidScalar(privateKey)) { "P-256 private key must be in [1, n-1]" }
-    }
-
-    /**
-     * Whether the 32-byte big-endian [k] is in [1, n-1]: k - n borrows, and k is not zero.
-     * Computed over every byte, so the time says nothing about where k and n differ.
-     */
-    private fun isValidScalar(k: ByteArray): Boolean {
-        var borrow = 0
-        var any = 0
-        for (i in PRIVATE_KEY_LENGTH - 1 downTo 0) {
-            val ki = k[i].toInt() and 0xFF
-            borrow = ((ki - (ORDER[i].toInt() and 0xFF) - borrow) ushr 31) and 1
-            any = any or ki
-        }
-        return (borrow and ((any or -any) ushr 31)) == 1
-    }
-
-    /** The point [encoded] holds, after RFC 8446 §4.2.8.2's checks; public data, so they may branch. */
-    private fun decodePoint(encoded: ByteArray): P256Point {
-        require(encoded.size == PUBLIC_KEY_LENGTH) { "P-256 public key must be $PUBLIC_KEY_LENGTH bytes, was ${encoded.size}" }
-        require(encoded[0] == 0x04.toByte()) { "P-256 public key must be an uncompressed point (0x04)" }
-        require(belowP(encoded, 1) && belowP(encoded, 33)) { "P-256 public key has a coordinate at or above p" }
-        val x = P256Field.fromBytes(encoded, 1)
-        val y = P256Field.fromBytes(encoded, 33)
-        P256Field.toMontgomery(x, x)
-        P256Field.toMontgomery(y, y)
-        require(P256Point.isOnCurve(x, y)) { "P-256 public key is not on the curve" }
-        return P256Point(x, y, P256Field.ONE.copyOf())
-    }
-
-    /** Whether the 32 big-endian bytes at [offset] are below p. */
-    private fun belowP(
-        bytes: ByteArray,
-        offset: Int,
-    ): Boolean {
-        for (i in 0 until 32) {
-            val a = bytes[offset + i].toInt() and 0xFF
-            val b = P256Field.P_BYTES[i].toInt() and 0xFF
-            if (a != b) return a < b
-        }
-        return false
-    }
-
-    /** Writes x (and y, if [withY]) of the affine form of [point] into [out] at [offset]. */
-    private fun toAffine(
-        point: P256Point,
-        out: ByteArray,
-        offset: Int,
-        withY: Boolean,
-    ) {
-        val zInverse = P256Field.zero()
-        val coordinate = P256Field.zero()
-        P256Field.invert(zInverse, point.z)
-        P256Field.mul(coordinate, point.x, zInverse)
-        P256Field.fromMontgomery(coordinate, coordinate)
-        P256Field.toBytes(coordinate, out, offset)
-        if (withY) {
-            P256Field.mul(coordinate, point.y, zInverse)
-            P256Field.fromMontgomery(coordinate, coordinate)
-            P256Field.toBytes(coordinate, out, offset + 32)
-        }
-        zInverse.fill(0)
-        coordinate.fill(0)
-    }
-
-    private fun hex(s: String): ByteArray = ByteArray(s.length / 2) { s.substring(2 * it, 2 * it + 2).toInt(16).toByte() }
+    ): ByteArray = curve.dh(privateKey, peerPublicKey)
 }
 
 /**

@@ -36,6 +36,7 @@ import kotlin.test.assertTrue
  * WycheproofTest), agreement between random key pairs, every rejected input, and the group law.
  */
 class P256Test {
+    private val curve = P256.curve
     private val g =
         (
             "04" +
@@ -148,27 +149,27 @@ class P256Test {
     @Test
     fun theGroupLaw() {
         val random = Random(256)
-        val points = List(3) { P256Point.scalarMult(randomScalar(random), P256Point.generator()) }
+        val points = List(3) { curve.scalarMult(randomScalar(random), curve.generator()) }
         for (p in points) {
             // Doubling is adding a point to itself, and the identity changes nothing.
-            val doubled = P256Point()
-            val added = P256Point()
-            P256Point.double(doubled, p)
-            P256Point.add(added, p, p)
+            val doubled = EcPoint(P256Field)
+            val added = EcPoint(P256Field)
+            curve.double(doubled, p)
+            curve.add(added, p, p)
             assertTrue(samePoint(doubled, added))
-            P256Point.add(added, p, P256Point())
+            curve.add(added, p, EcPoint(P256Field))
             assertTrue(samePoint(added, p))
         }
         // Addition commutes and associates.
-        val ab = P256Point().also { P256Point.add(it, points[0], points[1]) }
-        val ba = P256Point().also { P256Point.add(it, points[1], points[0]) }
+        val ab = EcPoint(P256Field).also { curve.add(it, points[0], points[1]) }
+        val ba = EcPoint(P256Field).also { curve.add(it, points[1], points[0]) }
         assertTrue(samePoint(ab, ba))
-        val abC = P256Point().also { P256Point.add(it, ab, points[2]) }
-        val bc = P256Point().also { P256Point.add(it, points[1], points[2]) }
-        val aBc = P256Point().also { P256Point.add(it, points[0], bc) }
+        val abC = EcPoint(P256Field).also { curve.add(it, ab, points[2]) }
+        val bc = EcPoint(P256Field).also { curve.add(it, points[1], points[2]) }
+        val aBc = EcPoint(P256Field).also { curve.add(it, points[0], bc) }
         assertTrue(samePoint(abC, aBc))
         // n·G is the identity: G has order n.
-        assertEquals(1, P256Field.isZero(P256Point.scalarMult(order, P256Point.generator()).z))
+        assertEquals(1, P256Field.isZero(curve.scalarMult(order, curve.generator()).z))
         assertFalse(samePoint(points[0], points[1]))
     }
 
@@ -179,9 +180,9 @@ class P256Test {
         // Scalars with only the top tooth set, only the bottom one, and every bit set.
         val edges = listOf(one, ByteArray(32).also { it[0] = 0x80.toByte() }, ByteArray(32) { -1 })
         for (k in List(8) { randomScalar(random) } + edges) {
-            assertTrue(samePoint(P256Point.generatorMult(k), P256Point.scalarMult(k, P256Point.generator())), k.toHexKey())
+            assertTrue(samePoint(curve.generatorMult(k), curve.scalarMult(k, curve.generator())), k.toHexKey())
         }
-        assertEquals(1, P256Field.isZero(P256Point.generatorMult(order).z))
+        assertEquals(1, P256Field.isZero(curve.generatorMult(order).z))
     }
 
     @Test
@@ -196,8 +197,8 @@ class P256Test {
 
     /** Whether two projective points are the same: X1·Z2 = X2·Z1 and Y1·Z2 = Y2·Z1. */
     private fun samePoint(
-        a: P256Point,
-        b: P256Point,
+        a: EcPoint,
+        b: EcPoint,
     ): Boolean {
         val l = P256Field.zero()
         val r = P256Field.zero()

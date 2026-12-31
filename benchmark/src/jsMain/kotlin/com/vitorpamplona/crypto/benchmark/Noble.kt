@@ -41,6 +41,8 @@ class Noble {
     private val ed25519Seed = uint8(Inputs.ed25519Seed)
     private val p256Private = uint8(Inputs.p256Private)
     private val p256Public = uint8(Inputs.p256Public)
+    private val p384Private = uint8(Inputs.p384Private)
+    private val p384Public = uint8(Inputs.p384Public)
     private var ed25519Public: dynamic = null
     private var ed25519Signature: dynamic = null
 
@@ -114,6 +116,13 @@ class Noble {
     // The shared point, encoded; its x-coordinate (bytes 1-32) is the TLS shared secret.
     @Benchmark
     fun p256SharedSecret(): Any = NobleNist.p256.getSharedSecret(p256Private, p256Public).subarray(1, 33)
+
+    @Benchmark
+    fun p384PublicKey(): Any = NobleNist.p384.getPublicKey(p384Private, false)
+
+    // The shared point, encoded; its x-coordinate (bytes 1-48) is the TLS shared secret.
+    @Benchmark
+    fun p384SharedSecret(): Any = NobleNist.p384.getSharedSecret(p384Private, p384Public).subarray(1, 49)
 
     @Benchmark
     fun ed25519Sign(): Any = NobleEd25519.ed25519.sign(message1k, ed25519Seed)

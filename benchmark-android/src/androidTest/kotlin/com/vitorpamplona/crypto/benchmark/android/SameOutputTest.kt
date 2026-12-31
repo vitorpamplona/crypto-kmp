@@ -67,6 +67,8 @@ class SameOutputTest {
         same { x25519SharedSecret() }
         same { p256PublicKey() }
         same { p256SharedSecret() }
+        same { p384PublicKey() }
+        same { p384SharedSecret() }
         same { ed25519Sign() }
         same { ed25519Verify() }
     }

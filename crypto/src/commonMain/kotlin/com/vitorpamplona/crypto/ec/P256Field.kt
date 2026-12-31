@@ -41,10 +41,12 @@ import com.vitorpamplona.crypto.toUnsignedLong
  * Nothing here allocates scratch: [mul] works in locals and [add], [sub] in the output, so no
  * secret-derived temporary is left in an array to wipe; [invert] wipes its two copies.
  */
-internal object P256Field {
-    const val LIMBS = 8
+internal object P256Field : EcField {
+    private const val LIMBS = 8
 
     private const val MASK = 0xFFFF_FFFFL
+
+    override val size: Int = 32
 
     /** p, least significant limb first. */
     private val P = longArrayOf(0xffffffffL, 0xffffffffL, 0xffffffffL, 0L, 0L, 0L, 0x00000001L, 0xffffffffL)
@@ -56,12 +58,11 @@ internal object P256Field {
     private val PLAIN_ONE = longArrayOf(1L, 0L, 0L, 0L, 0L, 0L, 0L, 0L)
 
     /** 1 in the Montgomery domain: R mod p. */
-    val ONE = longArrayOf(0x00000001L, 0x00000000L, 0x00000000L, 0xffffffffL, 0xffffffffL, 0xffffffffL, 0xfffffffeL, 0x00000000L)
+    override val one: LongArray = longArrayOf(0x00000001L, 0x00000000L, 0x00000000L, 0xffffffffL, 0xffffffffL, 0xffffffffL, 0xfffffffeL, 0x00000000L)
 
-    /** p as 32 big-endian bytes, for range checks on encoded coordinates. */
-    val P_BYTES: ByteArray = ByteArray(32) { i -> (P[LIMBS - 1 - i / 4] ushr (24 - 8 * (i % 4))).toByte() }
+    override val modulus: ByteArray = ByteArray(32) { i -> (P[LIMBS - 1 - i / 4] ushr (24 - 8 * (i % 4))).toByte() }
 
-    fun zero() = LongArray(LIMBS)
+    override fun zero(): LongArray = LongArray(LIMBS)
 
     /**
      * out = a·b·R^-1 mod p. [out] may be [a] or [b].
@@ -76,7 +77,7 @@ internal object P256Field {
      * t lives in locals rather than a scratch array; P256JcaTest checks them against
      * BigInteger.
      */
-    fun mul(
+    override fun mul(
         out: LongArray,
         a: LongArray,
         b: LongArray,
@@ -548,13 +549,13 @@ internal object P256Field {
         out[7] = s and MASK
     }
 
-    fun sqr(
+    override fun sqr(
         out: LongArray,
         a: LongArray,
     ) = mul(out, a, a)
 
     /** out = a + b mod p. [out] may be [a] or [b]. */
-    fun add(
+    override fun add(
         out: LongArray,
         a: LongArray,
         b: LongArray,
@@ -569,7 +570,7 @@ internal object P256Field {
     }
 
     /** out = a - b mod p. [out] may be [a] or [b]. */
-    fun sub(
+    override fun sub(
         out: LongArray,
         a: LongArray,
         b: LongArray,
@@ -611,12 +612,12 @@ internal object P256Field {
         }
     }
 
-    fun toMontgomery(
+    override fun toMontgomery(
         out: LongArray,
         a: LongArray,
     ) = mul(out, a, R2)
 
-    fun fromMontgomery(
+    override fun fromMontgomery(
         out: LongArray,
         a: LongArray,
     ) = mul(out, a, PLAIN_ONE)
@@ -625,11 +626,11 @@ internal object P256Field {
      * out = a^-1 = a^(p-2) (Fermat), in the Montgomery domain; 0 for 0. The exponent is the
      * public p - 2, so branching on its bits leaks nothing about [a].
      */
-    fun invert(
+    override fun invert(
         out: LongArray,
         a: LongArray,
     ) {
-        val r = ONE.copyOf()
+        val r = one.copyOf()
         val base = a.copyOf()
         for (bit in 255 downTo 0) {
             sqr(r, r)
@@ -646,26 +647,7 @@ internal object P256Field {
         return (limb ushr (bit % 32)) and 1L == 1L
     }
 
-    /** 1 if [a] is zero, else 0, without a branch on its value. */
-    fun isZero(a: LongArray): Int {
-        var acc = 0L
-        for (limb in a) acc = acc or limb
-        // acc is below 2^32: acc - 1 goes negative exactly when acc is 0.
-        return ((acc - 1) ushr 63).toInt()
-    }
-
-    /** out = [a] when [flag] is 1, left as is when it is 0. */
-    fun cmov(
-        out: LongArray,
-        a: LongArray,
-        flag: Int,
-    ) {
-        val mask = -(flag and 1).toLong()
-        for (i in 0 until LIMBS) out[i] = (a[i] and mask) or (out[i] and mask.inv())
-    }
-
-    /** The 32 big-endian bytes at [offset] as limbs, not reduced: callers check them against p. */
-    fun fromBytes(
+    override fun fromBytes(
         bytes: ByteArray,
         offset: Int,
     ): LongArray {
@@ -678,8 +660,7 @@ internal object P256Field {
         return out
     }
 
-    /** [a], a reduced element outside the Montgomery domain, as 32 big-endian bytes at [offset]. */
-    fun toBytes(
+    override fun toBytes(
         a: LongArray,
         out: ByteArray,
         offset: Int,

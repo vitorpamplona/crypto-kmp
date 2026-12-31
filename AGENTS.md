@@ -15,7 +15,8 @@ anything else) can hash, MAC and encrypt without pulling in a Nostr library.
   `Sha256Midstate`, the JVM `Sha256Pool`), `digest` (`DigestInstance`, RIPEMD-160, Keccak), `mac`
   (`MacInstance`, HMAC), `kdf` (`Hkdf`), `aes` (`AESGCM`, `AESCBC`), `chacha` (ChaCha20,
   Poly1305, ChaCha20-Poly1305, XChaCha20-Poly1305), `curve25519` (X25519, Ed25519), `ec` (P-256
-  ECDH: `P256`, over `P256Field` and `P256Point`, room for P-384 and ECDSA later), `sha3`
+  and P-384 ECDH: `P256` and `P384`, over `EcCurve`, the group law both share, and `P256Field` and
+  `P384Field`, room for ECDSA later), `sha3`
   (SHA3-256/512, SHAKE128/256 over an unrolled Keccak-f[1600], the `expect class Keccak`:
   `Keccak64` on 25 `Long` lanes everywhere but Kotlin/JS, `Keccak32` in `portableMain` on 50
   bit-interleaved `Int` words there; `digest`'s `KeccakDigest` is the original-padding Bouncy
@@ -55,8 +56,8 @@ anything else) can hash, MAC and encrypt without pulling in a Nostr library.
   same-bytes test. It needs a physical device for numbers; CI dry-runs it on an emulator.
 - `scripts/wycheproof/generate.py` — turns Wycheproof's JSON into `commonTest` data; never edit
   the generated `Wycheproof*.kt` by hand. `scripts/cavp/generate_ecdh.py` does the same for NIST
-  CAVP's P-256 CDH vectors (`CavpP256Vectors.kt`), and `scripts/pq/generate.py` for the ML-KEM,
-  ML-DSA, X-Wing and HPKE vectors (`pqvectors/`).
+  CAVP's P-256 and P-384 CDH vectors (`CavpP256Vectors.kt`, `CavpP384Vectors.kt`), and
+  `scripts/pq/generate.py` for the ML-KEM, ML-DSA, X-Wing and HPKE vectors (`pqvectors/`).
 - `scripts/pq/fetch.py` — downloads the full official corpus (ACVP, CAVP, Wycheproof, CCTV,
   XKCP, the X-Wing and HPKE drafts) at pinned commits and checks every file against
   `scripts/pq/vectors.sha256`; `./gradlew :crypto:fullVectorsTest -PpqVectorsDir=<dir>` (JVM,

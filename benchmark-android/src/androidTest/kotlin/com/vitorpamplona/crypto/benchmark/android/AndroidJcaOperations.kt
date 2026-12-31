@@ -65,12 +65,18 @@ class AndroidJcaOperations : Operations {
     private val ed25519Public: PublicKey? = orNull { KeyFactory.getInstance("Ed25519").generatePublic(X509EncodedKeySpec(der(ED25519_X509, Inputs.ed25519Public))) }
     private val ed25519Signature: ByteArray? = ed25519Sign()
 
-    // P-256 has been in Android's JCA all along: keys from the curve's named parameters.
+    // P-256 and P-384 have been in Android's JCA all along: keys from the curve's named parameters.
     private val p256 = AlgorithmParameters.getInstance("EC").apply { init(ECGenParameterSpec("secp256r1")) }.getParameterSpec(ECParameterSpec::class.java)
     private val p256Private: PrivateKey = KeyFactory.getInstance("EC").generatePrivate(ECPrivateKeySpec(BigInteger(1, Inputs.p256Private), p256))
     private val p256Public: PublicKey =
         KeyFactory.getInstance("EC").generatePublic(
             ECPublicKeySpec(ECPoint(BigInteger(1, Inputs.p256Public.copyOfRange(1, 33)), BigInteger(1, Inputs.p256Public.copyOfRange(33, 65))), p256),
+        )
+    private val p384 = AlgorithmParameters.getInstance("EC").apply { init(ECGenParameterSpec("secp384r1")) }.getParameterSpec(ECParameterSpec::class.java)
+    private val p384Private: PrivateKey = KeyFactory.getInstance("EC").generatePrivate(ECPrivateKeySpec(BigInteger(1, Inputs.p384Private), p384))
+    private val p384Public: PublicKey =
+        KeyFactory.getInstance("EC").generatePublic(
+            ECPublicKeySpec(ECPoint(BigInteger(1, Inputs.p384Public.copyOfRange(1, 49)), BigInteger(1, Inputs.p384Public.copyOfRange(49, 97))), p384),
         )
 
     // Post-quantum, where this device's Conscrypt has it. Conscrypt's sources register ML-KEM,
@@ -130,6 +136,15 @@ class AndroidJcaOperations : Operations {
         KeyAgreement.getInstance("ECDH").run {
             init(p256Private)
             doPhase(p256Public, true)
+            generateSecret()
+        }
+
+    override fun p384PublicKey(): ByteArray? = null
+
+    override fun p384SharedSecret(): ByteArray =
+        KeyAgreement.getInstance("ECDH").run {
+            init(p384Private)
+            doPhase(p384Public, true)
             generateSecret()
         }
 

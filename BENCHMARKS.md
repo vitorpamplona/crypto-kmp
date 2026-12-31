@@ -102,6 +102,50 @@ Jacobian doubling costs fewer multiplies than the complete formulas. Kotlin/JS i
 noble on the shared secret, for the reason the other curves are: eight 32-bit limbs held in
 emulated `Long`s. Wasm is ahead of noble on both.
 
+### P-384 ECDH
+
+Measured separately, on another machine (Apple M4, macOS; JetBrains Runtime 25.0.4.1), so its times
+don't compare with the tables above: µs per operation, 3 warm-up and 5 measured half-second
+iterations, against JCA (SunEC), Bouncy Castle 1.87, noble 2.4 and node:crypto. Every library
+returns the same bytes.
+
+| | crypto-kmp | JCA | Bouncy Castle | noble | node:crypto |
+|---|---:|---:|---:|---:|---:|
+| JVM, shared secret | 570 | 931 | 381 | — | — |
+| JVM, public key | 260 | — | 266 | — | — |
+| Android phone, shared secret | 2,278 | 595 | 1,875 | — | — |
+| Android phone, public key | 1,108 | — | 1,335 | — | — |
+| Kotlin/JS, shared secret | 101,850 | — | — | 2,916 | 393 |
+| Kotlin/JS, public key | 46,493 | — | — | 446 | 382 |
+| Kotlin/Wasm, shared secret | 918 | — | — | — | — |
+| Kotlin/Wasm, public key | 420 | — | — | — | — |
+
+On the JVM the picture is P-256's: ahead of SunEC, so it isn't routed to JCA, level with Bouncy
+Castle on public keys and 1.5× behind on shared secrets. Wasm is ahead of noble on both, and
+Kotlin/JS is 35× and 104× behind it, on limbs held in emulated `Long`s: use Wasm there.
+
+The phone is a Xiaomi 23122PCD1G (Snapdragon 7s Gen 2, Android 16): medians of `:benchmark-android`
+after Microbenchmark's warm-up. JCA is Conscrypt (BoringSSL) there. Its row takes keys that are
+already parsed; importing the private key costs it another 1,100 µs, so a `P384.dh` over it took
+1,741 µs, 1.3× faster than the Kotlin code. P-384 stays on Kotlin there too.
+
+P-256 shares its point arithmetic with P-384 now, and pays a little for it. Before and after, in µs
+on this machine:
+
+| P-256 | Before | Now | Now / before |
+|---|---:|---:|---:|
+| JVM, shared secret | 185 | 192 | 1.04× |
+| JVM, public key | 83.4 | 86.8 | 1.04× |
+| Android phone, shared secret | 788 | 798 | 1.01× |
+| Android phone, public key | 351 | 347 | 0.99× |
+| Kotlin/JS, shared secret | 36,027 | 37,925 | 1.05× |
+| Kotlin/JS, public key | 15,972 | 17,542 | 1.10× |
+| Kotlin/Wasm, shared secret | 343 | 345 | 1.01× |
+| Kotlin/Wasm, public key | 157 | 157 | 1.00× |
+
+On the JVM that is with both curves in use: the point formulas call one of two fields then, and
+with P-256 alone the cost was about 1%.
+
 ## What the numbers say
 
 - **JVM, hashes, HMAC and AES-GCM: as fast as JCA**, because they are JCA (AES-NI, CLMUL and

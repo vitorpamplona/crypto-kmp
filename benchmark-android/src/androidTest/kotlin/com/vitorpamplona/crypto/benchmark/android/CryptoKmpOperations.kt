@@ -27,6 +27,7 @@ import com.vitorpamplona.crypto.curve25519.Ed25519
 import com.vitorpamplona.crypto.curve25519.X25519
 import com.vitorpamplona.crypto.digest.DigestInstance
 import com.vitorpamplona.crypto.ec.P256
+import com.vitorpamplona.crypto.ec.P384
 import com.vitorpamplona.crypto.hpke.Hpke
 import com.vitorpamplona.crypto.hpke.HpkeAead
 import com.vitorpamplona.crypto.hpke.HpkeKdf
@@ -99,6 +100,10 @@ class CryptoKmpOperations : Operations {
     override fun p256PublicKey() = P256.publicFromPrivate(Inputs.p256Private)
 
     override fun p256SharedSecret() = P256.dh(Inputs.p256Private, Inputs.p256Public)
+
+    override fun p384PublicKey() = P384.publicFromPrivate(Inputs.p384Private)
+
+    override fun p384SharedSecret() = P384.dh(Inputs.p384Private, Inputs.p384Public)
 
     override fun ed25519Sign() = Ed25519.sign(Inputs.message1k, ed25519.privateKey)
 

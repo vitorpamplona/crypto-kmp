@@ -27,6 +27,7 @@ import com.vitorpamplona.crypto.curve25519.Ed25519
 import com.vitorpamplona.crypto.curve25519.X25519
 import com.vitorpamplona.crypto.digest.DigestInstance
 import com.vitorpamplona.crypto.ec.P256
+import com.vitorpamplona.crypto.ec.P384
 import com.vitorpamplona.crypto.hpke.Hpke
 import com.vitorpamplona.crypto.hpke.HpkeAead
 import com.vitorpamplona.crypto.hpke.HpkeKdf
@@ -177,6 +178,12 @@ class CryptoKmp {
 
     @Benchmark
     fun p256SharedSecret(): ByteArray = P256.dh(Inputs.p256Private, Inputs.p256Public)
+
+    @Benchmark
+    fun p384PublicKey(): ByteArray = P384.publicFromPrivate(Inputs.p384Private)
+
+    @Benchmark
+    fun p384SharedSecret(): ByteArray = P384.dh(Inputs.p384Private, Inputs.p384Public)
 
     @Benchmark
     fun ed25519Sign(): ByteArray = Ed25519.sign(Inputs.message1k, ed25519Private)
