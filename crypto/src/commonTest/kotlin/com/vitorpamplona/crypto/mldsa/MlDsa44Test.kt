@@ -79,9 +79,9 @@ class MlDsa44Test {
             val rnd = p[5].hexToByteArray()
             val signature =
                 when (kind) {
-                    "ext" -> MlDsa44.signInternal(sk, messagePrime(message, context), rnd)
-                    "int" -> MlDsa44.signInternal(sk, message, rnd)
-                    "mu" -> MlDsa44.signMu(sk, message, rnd)
+                    "ext" -> MlDsa44.core.signInternal(sk, messagePrime(message, context), rnd)
+                    "int" -> MlDsa44.core.signInternal(sk, message, rnd)
+                    "mu" -> MlDsa44.core.signMu(sk, message, rnd)
                     else -> fail("unknown interface $kind")
                 }
             assertTrue(matches(p[6], signature), "sigGen $tc ($kind)")
@@ -102,8 +102,8 @@ class MlDsa44Test {
             val ok =
                 when (kind) {
                     "ext" -> MlDsa44.verify(pk, message, signature, p[5].hexToByteArray())
-                    "int" -> MlDsa44.verifyInternal(pk, message, signature)
-                    "mu" -> MlDsa44.verifyMu(pk, message, signature)
+                    "int" -> MlDsa44.core.verifyInternal(pk, message, signature)
+                    "mu" -> MlDsa44.core.verifyMu(pk, message, signature)
                     else -> fail("unknown interface $kind")
                 }
             assertEquals(passed == "true", ok, "sigVer $tc ($kind)")
@@ -124,7 +124,7 @@ class MlDsa44Test {
             try {
                 val (sk, _) = keyPair()
                 if (msg.isEmpty() && mu.isNotEmpty()) {
-                    MlDsa44.signMu(sk, mu.hexToByteArray(), ByteArray(32))
+                    MlDsa44.core.signMu(sk, mu.hexToByteArray(), ByteArray(32))
                 } else {
                     MlDsa44.sign(sk, msg.hexToByteArray(), ctx, deterministic = true)
                 }
@@ -177,7 +177,7 @@ class MlDsa44Test {
             val sig = p[7].hexToByteArray()
             val ok =
                 if (msg.isEmpty() && mu.isNotEmpty()) {
-                    MlDsa44.verifyMu(pk, mu.hexToByteArray(), sig)
+                    MlDsa44.core.verifyMu(pk, mu.hexToByteArray(), sig)
                 } else {
                     MlDsa44.verify(pk, msg.hexToByteArray(), sig, p[6].hexToByteArray())
                 }
@@ -198,9 +198,9 @@ class MlDsa44Test {
             val rnd = p[5].hexToByteArray()
             val signature =
                 when (kind) {
-                    "ext" -> MlDsa44.signInternal(sk, messagePrime(message, context), rnd)
-                    "int" -> MlDsa44.signInternal(sk, message, rnd)
-                    "mu" -> MlDsa44.signMu(sk, message, rnd)
+                    "ext" -> MlDsa44.core.signInternal(sk.key, messagePrime(message, context), rnd)
+                    "int" -> MlDsa44.core.signInternal(sk.key, message, rnd)
+                    "mu" -> MlDsa44.core.signMu(sk.key, message, rnd)
                     else -> fail("unknown interface $kind")
                 }
             assertTrue(matches(p[6], signature), "sigGen $tc ($kind)")
@@ -217,8 +217,8 @@ class MlDsa44Test {
             val ok =
                 when (kind) {
                     "ext" -> MlDsa44.verify(pk, message, signature, p[5].hexToByteArray())
-                    "int" -> MlDsa44.verifyInternal(pk, message, signature)
-                    "mu" -> MlDsa44.verifyMu(pk, message, signature)
+                    "int" -> MlDsa44.core.verifyInternal(pk.key, message, signature)
+                    "mu" -> MlDsa44.core.verifyMu(pk.key, message, signature)
                     else -> fail("unknown interface $kind")
                 }
             assertEquals(passed == "true", ok, "sigVer $tc ($kind)")
@@ -258,7 +258,7 @@ class MlDsa44Test {
             val sig = p[7].hexToByteArray()
             val ok =
                 if (msg.isEmpty() && mu.isNotEmpty()) {
-                    MlDsa44.verifyMu(pk, mu.hexToByteArray(), sig)
+                    MlDsa44.core.verifyMu(pk.key, mu.hexToByteArray(), sig)
                 } else {
                     MlDsa44.verify(pk, msg.hexToByteArray(), sig, p[6].hexToByteArray())
                 }
@@ -353,7 +353,7 @@ class MlDsa44Test {
             for (i in 0 until n) a[i] = chunk[i % chunk.size]
             MlDsaPoly.decompose88(a1, a0, a)
             for (i in 0 until n) assertEquals(decompose(a[i]), a1[i] to a0[i], "Decompose(${a[i]})")
-            MlDsaPoly.makeHint88(h, a0, a1)
+            MlDsaPoly.makeHint(h, a0, a1, gamma2)
             for (i in 0 until n) {
                 val expected = a0[i] > gamma2 || a0[i] < -gamma2 || (a0[i] == -gamma2 && a1[i] != 0)
                 assertEquals(if (expected) 1 else 0, h[i], "MakeHint(${a0[i]}, ${a1[i]})")
@@ -366,7 +366,7 @@ class MlDsa44Test {
 
     /**
      * MakeHint as signing calls it, against FIPS 204 Algorithm 39 itself: the reference's
-     * makeHint88(a0, a1) with a0 = LowBits(v) + t and a1 = HighBits(v) must be
+     * makeHint(a0, a1) with a0 = LowBits(v) + t and a1 = HighBits(v) must be
      * HighBits(v + t) != HighBits(v), for v = w - cs2 with |LowBits(v)| < gamma2 - beta and
      * t = ct0 with |t| < gamma2 (what signing's rejection checks guarantee). Covers the
      * (a0 == -gamma2 and a1 != 0) term, which [decomposeAndHintsMatchTheDefinition] compares
@@ -406,7 +406,7 @@ class MlDsa44Test {
                 a0[i] = r0 + t
                 if (a0[i] == -gamma2 && r1 != 0) hintsOnMinusGamma2++
             }
-            MlDsaPoly.makeHint88(h, a0, a1)
+            MlDsaPoly.makeHint(h, a0, a1, gamma2)
             for (i in 0 until n) {
                 val (v, t) = chunk[i % chunk.size]
                 val expected = if (highBits(((v + t) % q + q) % q) != highBits(v)) 1 else 0
@@ -430,7 +430,7 @@ class MlDsa44Test {
 
     private fun unpack(section: ByteArray): Array<IntArray>? {
         val h = Array(4) { IntArray(MlDsaPoly.N) }
-        return if (MlDsa44.unpackHints(h, section, 0)) h else null
+        return if (MlDsa44.core.unpackHints(h, section, 0)) h else null
     }
 
     @Test

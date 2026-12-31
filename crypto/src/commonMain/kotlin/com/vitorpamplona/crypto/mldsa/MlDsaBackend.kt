@@ -24,16 +24,16 @@ import com.vitorpamplona.crypto.PlatformKey
 import com.vitorpamplona.crypto.useOnce
 
 /**
- * A platform's ML-DSA-44, which [MlDsa44] calls in place of the Kotlin code for the pure FIPS 204
- * interface with an empty context, the only one JCA offers. Sizes are already checked. Every
- * method returns null when the platform cannot do it, and the caller then runs the Kotlin code,
- * which gives the same bytes and the same answers.
+ * A platform's ML-DSA for one parameter set, which [MlDsaCore] calls in place of the Kotlin code
+ * for the pure FIPS 204 interface with an empty context, the only one JCA offers. Sizes are
+ * already checked. Every method returns null when the platform cannot do it, and the caller then
+ * runs the Kotlin code, which gives the same bytes and the same answers.
  */
-internal interface MlDsa44Backend {
-    /** The 2,560-byte [privateKey], parsed. */
+internal interface MlDsaBackend {
+    /** The [privateKey], parsed. */
     fun privateKey(privateKey: ByteArray): PlatformKey?
 
-    /** The 1,312-byte [publicKey], parsed. */
+    /** The [publicKey], parsed. */
     fun publicKey(publicKey: ByteArray): PlatformKey?
 
     /** ML-DSA.Sign(sk, M, ctx = empty) with the 32 bytes [rnd] (all zero: deterministic). */
@@ -44,13 +44,13 @@ internal interface MlDsa44Backend {
     ): ByteArray?
 
     /**
-     * Whether [verify] should also take a parsed [MlDsa44.PublicKey]. The Kotlin code verifies
+     * Whether [verify] should also take a parsed [MlDsaPublicKey]. The Kotlin code verifies
      * with such a key without expanding A, so a backend that expands A on every call (OpenJDK's)
-     * is slower there and says false; the byte-array [MlDsa44.verify] uses it either way.
+     * is slower there and says false; the byte-array [MlDsaCore.verify] uses it either way.
      */
     val verifiesParsedKeys: Boolean get() = true
 
-    /** ML-DSA.Verify(pk, M, sigma, ctx = empty) for a 2,420-byte [signature]. */
+    /** ML-DSA.Verify(pk, M, sigma, ctx = empty) for a [signature] of the right size. */
     fun verify(
         key: PlatformKey,
         message: ByteArray,
@@ -59,37 +59,21 @@ internal interface MlDsa44Backend {
 }
 
 /**
- * [sign] with a key parsed for this call and destroyed afterwards. Null for a [privateKey] whose
- * s1 or s2 is out of range, which only the Kotlin code rejects.
+ * [sign] with a key of [core]'s parameter set parsed for this call and destroyed afterwards; null
+ * for one whose s1 or s2 is out of range, which JCA does not check and the Kotlin code rejects.
  */
-internal fun MlDsa44Backend.sign(
+internal fun MlDsaBackend.sign(
+    core: MlDsaCore,
     privateKey: ByteArray,
     message: ByteArray,
     rnd: ByteArray,
-): ByteArray? = if (!etaInRange(privateKey)) null else privateKey(privateKey).useOnce { sign(it, message, rnd) }
+): ByteArray? = if (core.etaInRange(privateKey)) privateKey(privateKey).useOnce { sign(it, message, rnd) } else null
 
-/**
- * Whether every s1 and s2 coefficient of a 2,560-byte [privateKey] decodes to [-eta, eta], the
- * check [MlDsa44.sign] makes ("malformed ML-DSA-44 private key") and JCA does not (FIPS 204 leaves
- * malformed keys to the implementation). Branch-free over the secret coefficients, like it.
- */
-internal fun etaInRange(privateKey: ByteArray): Boolean {
-    val p = IntArray(MlDsaPoly.N)
-    var bad = 0
-    // s1 then s2: eight polynomials of 96 bytes from offset 128, three bits per coefficient.
-    for (i in 0 until 8) {
-        MlDsaPoly.unpackBits(p, privateKey, 128 + i * 96, 3)
-        for (c in p) bad = bad or ((4 - c) ushr 31)
-    }
-    p.fill(0)
-    return bad == 0
-}
-
-internal fun MlDsa44Backend.verify(
+internal fun MlDsaBackend.verify(
     publicKey: ByteArray,
     message: ByteArray,
     signature: ByteArray,
 ): Boolean? = publicKey(publicKey).useOnce { verify(it, message, signature) }
 
 /** JCA's ML-DSA-44 on the JVM and Android where it is present, agrees and is faster; else null. */
-internal expect val platformMlDsa44: MlDsa44Backend?
+internal expect val platformMlDsa44: MlDsaBackend?

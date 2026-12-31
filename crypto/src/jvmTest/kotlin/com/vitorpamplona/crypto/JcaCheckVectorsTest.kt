@@ -52,7 +52,7 @@ class JcaCheckVectorsTest {
             val message = JcaCheckVectors.mlDsaMessage()
             assertContentEquals(MlDsa44.sign(pair.privateKey, message, deterministic = true), JcaCheckVectors.mlDsaDeterministicSignature())
             // M' = 0 || |ctx| = 0 || M (FIPS 204 Algorithm 2).
-            val hedged = MlDsa44.signInternal(pair.privateKey, byteArrayOf(0, 0) + message, JcaCheckVectors.mlDsaRnd())
+            val hedged = MlDsa44.core.signInternal(pair.privateKey, byteArrayOf(0, 0) + message, JcaCheckVectors.mlDsaRnd())
             assertContentEquals(JcaCheckVectors.sha256(hedged), JcaCheckVectors.mlDsaHedgedSha256)
         }
     }

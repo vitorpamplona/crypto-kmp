@@ -38,7 +38,7 @@ import java.security.Signature
 import java.security.spec.PKCS8EncodedKeySpec
 import java.security.spec.X509EncodedKeySpec
 
-internal actual val platformMlDsa44: MlDsa44Backend?
+internal actual val platformMlDsa44: MlDsaBackend?
     get() = if (KotlinOnly.isActive) null else JcaMlDsa44.selected
 
 /**
@@ -55,7 +55,7 @@ internal actual val platformMlDsa44: MlDsa44Backend?
  */
 internal class JcaMlDsa44 private constructor(
     private val provider: Provider,
-) : MlDsa44Backend {
+) : MlDsaBackend {
     private var canSign = false
     private var canVerify = false
 
@@ -179,7 +179,7 @@ internal class JcaMlDsa44 private constructor(
 
         /** The backend in use; null runs the Kotlin code. Tests may swap it. */
         @Volatile
-        internal var selected: MlDsa44Backend? = null
+        internal var selected: MlDsaBackend? = null
 
         init {
             selected = find()

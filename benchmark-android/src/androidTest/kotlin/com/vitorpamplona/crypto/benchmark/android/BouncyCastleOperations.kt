@@ -73,7 +73,9 @@ class BouncyCastleOperations : Operations {
     val mlKem1024Private = MLKEMPrivateKeyParameters(MLKEMParameters.ml_kem_1024, Inputs.mlKemSeed)
     private val mlKem1024Ciphertext = MLKEMGenerator(random).generateEncapsulated(mlKem1024Private.publicKeyParameters).encapsulation
     val mlDsaPrivate = MLDSAPrivateKeyParameters(MLDSAParameters.ml_dsa_44, Inputs.mlDsaSeed)
+    val mlDsa87Private = MLDSAPrivateKeyParameters(MLDSAParameters.ml_dsa_87, Inputs.mlDsaSeed)
     private val mlDsaSignature = sign(ParametersWithRandom(mlDsaPrivate, random))
+    private val mlDsa87Signature = sign(ParametersWithRandom(mlDsa87Private, random))
     val xWingPrivate = XWingPrivateKeyParameters(Inputs.xWingSeed)
     private val xWingCiphertext = XWingKEMGenerator(random).generateEncapsulated(xWingPrivate.publicKeyParameters).encapsulation
     val hpkeXWing = HPKE(HPKE.mode_base, HPKE.kem_X_WING, HPKE.kdf_HKDF_SHA256, HPKE.aead_AES_GCM128)
@@ -166,6 +168,12 @@ class BouncyCastleOperations : Operations {
 
     override fun mlDsa44Verify() = verify(mlDsaSignature)
 
+    override fun mlDsa87KeyGen(): ByteArray = MLDSAPrivateKeyParameters(MLDSAParameters.ml_dsa_87, Inputs.mlDsaSeed).publicKey
+
+    override fun mlDsa87Sign() = sign(ParametersWithRandom(mlDsa87Private, random))
+
+    override fun mlDsa87Verify() = verify(mlDsa87Signature, mlDsa87Private)
+
     override fun xWingKeyGen(): ByteArray = XWingPrivateKeyParameters(Inputs.xWingSeed).publicKeyParameters.encoded
 
     override fun xWingEncaps(): ByteArray = XWingKEMGenerator(random).generateEncapsulated(xWingPrivate.publicKeyParameters).encapsulation
@@ -182,7 +190,7 @@ class BouncyCastleOperations : Operations {
 
     override fun hpkeX25519Open() = open(hpkeX25519, hpkeX25519Keys, hpkeX25519Sealed)
 
-    /** ML-DSA-44 over the 1 KiB message: hedged with a SecureRandom, deterministic without. */
+    /** ML-DSA over the 1 KiB message: hedged with a SecureRandom, deterministic without. */
     fun sign(key: CipherParameters): ByteArray {
         val signer = MLDSASigner()
         signer.init(true, key)
@@ -190,9 +198,12 @@ class BouncyCastleOperations : Operations {
         return signer.generateSignature()
     }
 
-    fun verify(signature: ByteArray): Boolean {
+    fun verify(
+        signature: ByteArray,
+        key: MLDSAPrivateKeyParameters = mlDsaPrivate,
+    ): Boolean {
         val verifier = MLDSASigner()
-        verifier.init(false, mlDsaPrivate.publicKeyParameters)
+        verifier.init(false, key.publicKeyParameters)
         verifier.update(Inputs.message1k, 0, Inputs.message1k.size)
         return verifier.verifySignature(signature)
     }

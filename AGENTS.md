@@ -19,8 +19,9 @@ anything else) can hash, MAC and encrypt without pulling in a Nostr library.
   (SHA3-256/512, SHAKE128/256 over an unrolled Keccak-f[1600], the `expect class Keccak`:
   `Keccak64` on 25 `Long` lanes everywhere but Kotlin/JS, `Keccak32` in `portableMain` on 50
   bit-interleaved `Int` words there; `digest`'s `KeccakDigest` is the original-padding Bouncy
-  Castle port), `mlkem` (`MlKem768`, `MlKem1024`, both thin objects over the
-  internal `MlKemCore`), `mldsa` (`MlDsa44`), `xwing`
+  Castle port), `mlkem` (`MlKem768`, `MlKem1024`, both thin objects over the internal
+  `MlKemCore`), `mldsa` (`MlDsa44`, `MlDsa87`, both thin objects over the internal
+  `MlDsaCore`), `xwing`
   (`XWing`), `hpke` (`Hpke`, RFC 9180 base mode), `random`
   (`RandomInstance`, `SecureRandom`), plus `SymmetricCipher` and `equalsConstantTime` at the root.
   The post-quantum objects take keys as bytes and also as prepared keys parsed once

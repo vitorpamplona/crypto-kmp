@@ -25,7 +25,7 @@ import com.vitorpamplona.crypto.curve25519.X25519
 import com.vitorpamplona.crypto.curve25519.X25519Backend
 import com.vitorpamplona.crypto.mldsa.JcaMlDsa44
 import com.vitorpamplona.crypto.mldsa.MlDsa44
-import com.vitorpamplona.crypto.mldsa.MlDsa44Backend
+import com.vitorpamplona.crypto.mldsa.MlDsaBackend
 import com.vitorpamplona.crypto.mlkem.JcaMlKem768
 import com.vitorpamplona.crypto.mlkem.MlKem768
 import com.vitorpamplona.crypto.mlkem.MlKemBackend
@@ -114,7 +114,7 @@ class PreparedPlatformKeyTest {
     internal class CountingMlDsa(
         override val verifiesParsedKeys: Boolean = true,
         private val failsToSign: Boolean = false,
-    ) : MlDsa44Backend {
+    ) : MlDsaBackend {
         var imports = 0
         var calls = 0
         val keys = mutableListOf<CountedKey>()
@@ -192,7 +192,7 @@ class PreparedPlatformKeyTest {
     }
 
     private fun <T> withMlDsa(
-        backend: MlDsa44Backend?,
+        backend: MlDsaBackend?,
         block: () -> T,
     ): T {
         val previous = JcaMlDsa44.selected
@@ -421,11 +421,11 @@ class PreparedPlatformKeyTest {
             assertContentEquals(signature, MlDsa44.sign(sk, message, deterministic = true))
             assertTrue(MlDsa44.verify(pk, message, signature))
             // The backend did the work: no s1/s2/t0 or A-hat on the Kotlin side.
-            assertFalse(sk.secretsMade)
-            assertFalse(sk.aHatMade)
-            assertFalse(pk.aHatMade)
+            assertFalse(sk.key.secretsMade)
+            assertFalse(sk.key.aHatMade)
+            assertFalse(pk.key.aHatMade)
             sk.wipe()
-            assertFalse(sk.secretsMade, "wipe() made nothing")
+            assertFalse(sk.key.secretsMade, "wipe() made nothing")
         }
         KotlinOnly.run {
             val pk = MlDsa44.PublicKey.fromBytes(keys.publicKey)
@@ -434,16 +434,16 @@ class PreparedPlatformKeyTest {
             assertFalse(MlDsa44.verify(pk, message, badHints))
             assertFalse(MlDsa44.verify(pk, message, signature.copyOf(signature.size - 1)))
             assertFalse(MlDsa44.verify(keys.publicKey, message, signature.copyOf(signature.size + 1)))
-            assertFalse(pk.aHatMade)
+            assertFalse(pk.key.aHatMade)
             assertTrue(MlDsa44.verify(pk, message, signature))
-            assertTrue(pk.aHatMade)
+            assertTrue(pk.key.aHatMade)
 
             val sk = MlDsa44.PrivateKey.fromBytes(keys.privateKey)
-            assertFalse(sk.secretsMade)
+            assertFalse(sk.key.secretsMade)
             assertContentEquals(signature, MlDsa44.sign(sk, message, deterministic = true))
-            assertTrue(sk.secretsMade)
-            val s1 = sk.liveS1()
-            val t0 = sk.t0Hat
+            assertTrue(sk.key.secretsMade)
+            val s1 = sk.key.liveS1()
+            val t0 = sk.key.t0Hat
             assertTrue(s1.any { p -> p.any { it != 0 } })
             sk.wipe()
             assertTrue(s1.all { p -> p.all { it == 0 } } && t0.all { p -> p.all { it == 0 } })
@@ -466,8 +466,8 @@ class PreparedPlatformKeyTest {
     }
 
     private class RecordingMlDsa(
-        val inner: MlDsa44Backend,
-    ) : MlDsa44Backend by inner {
+        val inner: MlDsaBackend,
+    ) : MlDsaBackend by inner {
         val keys = mutableListOf<PlatformKey>()
 
         override fun privateKey(privateKey: ByteArray): PlatformKey? = inner.privateKey(privateKey)?.also { keys += it }

@@ -128,11 +128,11 @@ class PostQuantumJcaTest {
             val pair = KotlinOnly.run { MlDsa44.keyPairFromSeed(random.nextBytes(MlDsa44.SEED_SIZE)) }
             val message = random.nextBytes(random.nextInt(0, 3000))
             val rnd = if (round % 3 == 0) ByteArray(32) else random.nextBytes(32)
-            val expected = KotlinOnly.run { MlDsa44.signInternal(pair.privateKey, byteArrayOf(0, 0) + message, rnd) }
-            assertContentEquals(expected, jca.sign(pair.privateKey, message, rnd), "round $round")
+            val expected = KotlinOnly.run { MlDsa44.core.signInternal(pair.privateKey, byteArrayOf(0, 0) + message, rnd) }
+            assertContentEquals(expected, jca.sign(MlDsa44.core, pair.privateKey, message, rnd), "round $round")
             // A key with an out-of-range s1 coefficient goes to the Kotlin code, which rejects it.
             val malformed = pair.privateKey.copyOf().also { it[128] = 0xff.toByte() }
-            assertNull(jca.sign(malformed, message, rnd))
+            assertNull(jca.sign(MlDsa44.core, malformed, message, rnd))
             assertFailsWith<IllegalArgumentException> { MlDsa44.sign(malformed, message) }
             assertContentEquals(KotlinOnly.run { MlDsa44.sign(pair.privateKey, message, deterministic = true) }, MlDsa44.sign(pair.privateKey, message, deterministic = true))
 

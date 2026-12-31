@@ -83,8 +83,11 @@ class Jca {
     lateinit var mlKem1024Private: PrivateKey
     lateinit var mlKem1024Ciphertext: ByteArray
     lateinit var mlDsaPublic: PublicKey
+    lateinit var mlDsa87Public: PublicKey
     lateinit var mlDsaPrivate: PrivateKey
+    lateinit var mlDsa87Private: PrivateKey
     private lateinit var mlDsaSignature: ByteArray
+    private lateinit var mlDsa87Signature: ByteArray
 
     @Setup
     fun setup() {
@@ -128,8 +131,11 @@ class Jca {
         mlKem1024Ciphertext = mlKem1024Encaps()
         val mlDsaFactory = KeyFactory.getInstance("ML-DSA")
         mlDsaPublic = mlDsaFactory.generatePublic(X509EncodedKeySpec(PqDer.ML_DSA_44_X509 + kmp.mlDsa.publicKey))
+        mlDsa87Public = mlDsaFactory.generatePublic(X509EncodedKeySpec(PqDer.ML_DSA_87_X509 + kmp.mlDsa87.publicKey))
         mlDsaPrivate = mlDsaFactory.generatePrivate(PKCS8EncodedKeySpec(PqDer.ML_DSA_44_PKCS8_SEED + Inputs.mlDsaSeed))
+        mlDsa87Private = mlDsaFactory.generatePrivate(PKCS8EncodedKeySpec(PqDer.ML_DSA_87_PKCS8_SEED + Inputs.mlDsaSeed))
         mlDsaSignature = mlDsa44Sign()
+        mlDsa87Signature = mlDsa87Sign()
     }
 
     @Benchmark
@@ -277,6 +283,33 @@ class Jca {
     fun mlDsa44VerifyOf(signature: ByteArray): Boolean {
         val verifier = Signature.getInstance("ML-DSA")
         verifier.initVerify(mlDsaPublic)
+        verifier.update(Inputs.message1k)
+        return verifier.verify(signature)
+    }
+
+    @Benchmark
+    fun mlDsa87KeyGen(): ByteArray = mlDsa87KeyGenFrom(null)
+
+    fun mlDsa87KeyGenFrom(random: SecureRandom?): ByteArray {
+        val generator = KeyPairGenerator.getInstance("ML-DSA-87")
+        if (random != null) generator.initialize(NamedParameterSpec("ML-DSA-87"), random)
+        return rawKey(generator.generateKeyPair().public.encoded, PqDer.ML_DSA_87_X509)
+    }
+
+    @Benchmark
+    fun mlDsa87Sign(): ByteArray {
+        val signer = Signature.getInstance("ML-DSA")
+        signer.initSign(mlDsa87Private)
+        signer.update(Inputs.message1k)
+        return signer.sign()
+    }
+
+    @Benchmark
+    fun mlDsa87Verify(): Boolean = mlDsa87VerifyOf(mlDsa87Signature)
+
+    fun mlDsa87VerifyOf(signature: ByteArray): Boolean {
+        val verifier = Signature.getInstance("ML-DSA")
+        verifier.initVerify(mlDsa87Public)
         verifier.update(Inputs.message1k)
         return verifier.verify(signature)
     }

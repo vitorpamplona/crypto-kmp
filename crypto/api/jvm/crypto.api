@@ -333,6 +333,49 @@ public final class com/vitorpamplona/crypto/mldsa/MlDsa44$PublicKey$Companion {
 	public final fun fromBytes ([B)Lcom/vitorpamplona/crypto/mldsa/MlDsa44$PublicKey;
 }
 
+public final class com/vitorpamplona/crypto/mldsa/MlDsa87 {
+	public static final field INSTANCE Lcom/vitorpamplona/crypto/mldsa/MlDsa87;
+	public static final field MAX_CONTEXT_SIZE I
+	public static final field PRIVATE_KEY_SIZE I
+	public static final field PUBLIC_KEY_SIZE I
+	public static final field SEED_SIZE I
+	public static final field SIGNATURE_SIZE I
+	public final fun generateKeyPair ()Lcom/vitorpamplona/crypto/mldsa/MlDsaKeyPair;
+	public final fun keyPairFromSeed ([B)Lcom/vitorpamplona/crypto/mldsa/MlDsaKeyPair;
+	public final fun sign (Lcom/vitorpamplona/crypto/mldsa/MlDsa87$PrivateKey;[B[BZ)[B
+	public final fun sign ([B[B[BZ)[B
+	public static synthetic fun sign$default (Lcom/vitorpamplona/crypto/mldsa/MlDsa87;Lcom/vitorpamplona/crypto/mldsa/MlDsa87$PrivateKey;[B[BZILjava/lang/Object;)[B
+	public static synthetic fun sign$default (Lcom/vitorpamplona/crypto/mldsa/MlDsa87;[B[B[BZILjava/lang/Object;)[B
+	public final fun verify (Lcom/vitorpamplona/crypto/mldsa/MlDsa87$PublicKey;[B[B[B)Z
+	public final fun verify ([B[B[B[B)Z
+	public static synthetic fun verify$default (Lcom/vitorpamplona/crypto/mldsa/MlDsa87;Lcom/vitorpamplona/crypto/mldsa/MlDsa87$PublicKey;[B[B[BILjava/lang/Object;)Z
+	public static synthetic fun verify$default (Lcom/vitorpamplona/crypto/mldsa/MlDsa87;[B[B[B[BILjava/lang/Object;)Z
+}
+
+public final class com/vitorpamplona/crypto/mldsa/MlDsa87$PrivateKey : java/lang/AutoCloseable {
+	public static final field Companion Lcom/vitorpamplona/crypto/mldsa/MlDsa87$PrivateKey$Companion;
+	public fun close ()V
+	public final fun toByteArray ()[B
+	public fun toString ()Ljava/lang/String;
+	public final fun wipe ()V
+}
+
+public final class com/vitorpamplona/crypto/mldsa/MlDsa87$PrivateKey$Companion {
+	public final fun fromBytes ([B)Lcom/vitorpamplona/crypto/mldsa/MlDsa87$PrivateKey;
+}
+
+public final class com/vitorpamplona/crypto/mldsa/MlDsa87$PublicKey {
+	public static final field Companion Lcom/vitorpamplona/crypto/mldsa/MlDsa87$PublicKey$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public final fun toByteArray ()[B
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/vitorpamplona/crypto/mldsa/MlDsa87$PublicKey$Companion {
+	public final fun fromBytes ([B)Lcom/vitorpamplona/crypto/mldsa/MlDsa87$PublicKey;
+}
+
 public final class com/vitorpamplona/crypto/mldsa/MlDsaKeyPair {
 	public fun <init> ([B[B[B)V
 	public final fun getPrivateKey ()[B

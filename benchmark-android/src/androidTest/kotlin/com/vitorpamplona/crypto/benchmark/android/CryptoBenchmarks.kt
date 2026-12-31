@@ -99,6 +99,12 @@ abstract class CryptoBenchmark(
 
     @Test fun mlDsa44Verify() = measure { mlDsa44Verify() }
 
+    @Test fun mlDsa87KeyGen() = measure { mlDsa87KeyGen() }
+
+    @Test fun mlDsa87Sign() = measure { mlDsa87Sign() }
+
+    @Test fun mlDsa87Verify() = measure { mlDsa87Verify() }
+
     @Test fun xWingKeyGen() = measure { xWingKeyGen() }
 
     @Test fun xWingEncaps() = measure { xWingEncaps() }

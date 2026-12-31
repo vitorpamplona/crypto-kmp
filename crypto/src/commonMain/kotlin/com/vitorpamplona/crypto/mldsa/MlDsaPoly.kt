@@ -205,7 +205,7 @@ internal object MlDsaPoly {
 
     /**
      * [uniform] on the caller's SHAKE128 [xof] (reset first) and [SHAKE128_BLOCK_BYTES]-byte [buf],
-     * so the 16 polynomials of A allocate them once (on Node.js an array over 64 bytes costs
+     * so the k * l polynomials of A allocate them once (on Node.js an array over 64 bytes costs
      * 1-2 µs).
      */
     fun uniform(
@@ -357,13 +357,44 @@ internal object MlDsaPoly {
         return lo - ((((Q - 1) / 2 - lo) shr 31) and Q)
     }
 
-    /** MakeHint for gamma2 = (q - 1) / 88, by mask; returns how many hints are set. */
-    fun makeHint88(
+    /** [decompose88] for gamma2 = (q - 1) / 32: a1 in [0, 15]. */
+    fun decompose32(
+        a1: IntArray,
+        a0: IntArray,
+        a: IntArray,
+    ) {
+        for (i in 0 until N) {
+            val x = a[i]
+            val hi = highBits32(x)
+            a0[i] = lowBits32(x, hi)
+            a1[i] = hi
+        }
+    }
+
+    private const val GAMMA2_32 = (Q - 1) / 32
+
+    /** Decompose's a1 for gamma2 = (q - 1) / 32, for a in [0, q), by multiplication and mask. */
+    private fun highBits32(a: Int): Int {
+        val hi = (a + 127) shr 7
+        return ((hi * 1025 + (1 shl 21)) shr 22) and 15
+    }
+
+    /** Decompose's a0 given a1 = [hi], centred, by mask. */
+    private fun lowBits32(
+        a: Int,
+        hi: Int,
+    ): Int {
+        val lo = a - hi * 2 * GAMMA2_32
+        return lo - ((((Q - 1) / 2 - lo) shr 31) and Q)
+    }
+
+    /** MakeHint for either [gamma2], by mask; returns how many hints are set. */
+    fun makeHint(
         h: IntArray,
         a0: IntArray,
         a1: IntArray,
+        gamma2: Int,
     ): Int {
-        val gamma2 = (Q - 1) / 88
         var count = 0
         for (i in 0 until N) {
             // 1 when a0 > gamma2, a0 < -gamma2, or (a0 == -gamma2 and a1 != 0).
@@ -403,6 +434,25 @@ internal object MlDsaPoly {
         }
     }
 
+    /** [useHint88] for gamma2 = (q - 1) / 32, whose a1 counts modulo 16. */
+    fun useHint32(
+        b: IntArray,
+        a: IntArray,
+        h: IntArray,
+    ) {
+        for (i in 0 until N) {
+            val a1 = highBits32(a[i])
+            b[i] =
+                if (h[i] == 0) {
+                    a1
+                } else if (lowBits32(a[i], a1) > 0) {
+                    (a1 + 1) and 15
+                } else {
+                    (a1 - 1) and 15
+                }
+        }
+    }
+
     /** SimpleBitPack / BitPack: the low [bits] of each of [values], as a little-endian bit string. */
     fun packBits(
         out: ByteArray,
@@ -427,7 +477,16 @@ internal object MlDsaPoly {
         }
     }
 
-    /** [packBits] for 6 bits (w1, whose values are in [0, 43]): four values into every three bytes. */
+    /** [packBits] for 4 bits (ML-DSA-87's w1, whose values are in [0, 15]): two values into every byte. */
+    fun pack4(
+        out: ByteArray,
+        off: Int,
+        v: IntArray,
+    ) {
+        for (i in 0 until N / 2) out[off + i] = (v[2 * i] or (v[2 * i + 1] shl 4)).toByte()
+    }
+
+    /** [packBits] for 6 bits (ML-DSA-44's w1, whose values are in [0, 43]): four values into every three bytes. */
     fun pack6(
         out: ByteArray,
         off: Int,
@@ -445,7 +504,25 @@ internal object MlDsaPoly {
         }
     }
 
-    /** [unpackBits] for 18 bits (z and the mask y): four values from every nine bytes. */
+    /** [unpackBits] for 20 bits (ML-DSA-87's z and mask y): two values from every five bytes. */
+    fun unpack20(
+        values: IntArray,
+        input: ByteArray,
+        off: Int,
+    ) {
+        for (i in 0 until N / 2) {
+            val o = off + 5 * i
+            val b0 = input[o].toInt() and 0xFF
+            val b1 = input[o + 1].toInt() and 0xFF
+            val b2 = input[o + 2].toInt() and 0xFF
+            val b3 = input[o + 3].toInt() and 0xFF
+            val b4 = input[o + 4].toInt() and 0xFF
+            values[2 * i] = (b0 or (b1 shl 8) or (b2 shl 16)) and 0xFFFFF
+            values[2 * i + 1] = (b2 ushr 4) or (b3 shl 4) or (b4 shl 12)
+        }
+    }
+
+    /** [unpackBits] for 18 bits (ML-DSA-44's z and mask y): four values from every nine bytes. */
     fun unpack18(
         values: IntArray,
         input: ByteArray,

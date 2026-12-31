@@ -47,8 +47,11 @@ class NodeCrypto {
     var mlKem1024Public: dynamic = null
     private var mlKem1024Ciphertext: dynamic = null
     var mlDsaPrivate: dynamic = null
+    var mlDsa87Private: dynamic = null
     var mlDsaPublic: dynamic = null
+    var mlDsa87Public: dynamic = null
     private var mlDsaSignature: dynamic = null
+    private var mlDsa87Signature: dynamic = null
 
     @Setup
     fun setup() {
@@ -70,8 +73,11 @@ class NodeCrypto {
             mlKem1024Public = nodeCrypto.createPublicKey(mlKem1024Private)
             mlKem1024Ciphertext = nodeCrypto.encapsulate(mlKem1024Public).ciphertext
             mlDsaPrivate = pkcs8(PqDer.ML_DSA_44_PKCS8_SEED + Inputs.mlDsaSeed)
+            mlDsa87Private = pkcs8(PqDer.ML_DSA_87_PKCS8_SEED + Inputs.mlDsaSeed)
             mlDsaPublic = nodeCrypto.createPublicKey(mlDsaPrivate)
+            mlDsa87Public = nodeCrypto.createPublicKey(mlDsa87Private)
             mlDsaSignature = nodeCrypto.sign(null, Inputs.message1k, mlDsaPrivate)
+            mlDsa87Signature = nodeCrypto.sign(null, Inputs.message1k, mlDsa87Private)
         }
     }
 
@@ -166,6 +172,17 @@ class NodeCrypto {
 
     @Benchmark
     fun mlDsa44Verify(): Boolean = nodeCrypto.verify(null, Inputs.message1k, mlDsaPublic, mlDsaSignature) as Boolean
+
+    @Benchmark
+    fun mlDsa87KeyGen(): Any = nodeCrypto.generateKeyPairSync("ml-dsa-87").publicKey
+
+    fun mlDsa87KeyGenFromSeed(): Any = rawPublic(nodeCrypto.createPublicKey(pkcs8(PqDer.ML_DSA_87_PKCS8_SEED + Inputs.mlDsaSeed)), PqDer.ML_DSA_87_X509.size)
+
+    @Benchmark
+    fun mlDsa87Sign(): Any = nodeCrypto.sign(null, Inputs.message1k, mlDsa87Private)
+
+    @Benchmark
+    fun mlDsa87Verify(): Boolean = nodeCrypto.verify(null, Inputs.message1k, mlDsa87Public, mlDsa87Signature) as Boolean
 
     private fun pkcs8(der: ByteArray): dynamic {
         val options: dynamic = js("({ format: 'der', type: 'pkcs8' })")

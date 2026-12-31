@@ -22,6 +22,7 @@ package com.vitorpamplona.crypto.benchmark.android
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.vitorpamplona.crypto.mldsa.MlDsa44
+import com.vitorpamplona.crypto.mldsa.MlDsa87
 import com.vitorpamplona.crypto.mlkem.MlKem1024
 import com.vitorpamplona.crypto.mlkem.MlKem768
 import com.vitorpamplona.crypto.xwing.XWing
@@ -60,6 +61,7 @@ class PostQuantumSameOutputTest {
         assertContentEquals(kmp.mlKem768KeyGen(), bc.mlKem768KeyGen())
         assertContentEquals(kmp.mlKem1024KeyGen(), bc.mlKem1024KeyGen())
         assertContentEquals(kmp.mlDsa44KeyGen(), bc.mlDsa44KeyGen())
+        assertContentEquals(kmp.mlDsa87KeyGen(), bc.mlDsa87KeyGen())
         assertContentEquals(kmp.xWingKeyGen(), bc.xWingKeyGen())
         assertContentEquals(kmp.hpkeXWingDeriveKeyPair(), bc.hpkeXWingDeriveKeyPair())
     }
@@ -91,6 +93,10 @@ class PostQuantumSameOutputTest {
         assertTrue(MlDsa44.verify(kmp.mlDsa.publicKey, Inputs.message1k, bc.mlDsa44Sign()))
         jca.verify(hedged)?.let { assertTrue(it) }
         jca.mlDsa44Sign()?.let { assertTrue(MlDsa44.verify(kmp.mlDsa.publicKey, Inputs.message1k, it)) }
+
+        assertContentEquals(MlDsa87.sign(kmp.mlDsa87.privateKey, Inputs.message1k, deterministic = true), bc.sign(bc.mlDsa87Private))
+        assertTrue(bc.verify(kmp.mlDsa87Sign(), bc.mlDsa87Private))
+        assertTrue(MlDsa87.verify(kmp.mlDsa87.publicKey, Inputs.message1k, bc.mlDsa87Sign()))
     }
 
     @Test

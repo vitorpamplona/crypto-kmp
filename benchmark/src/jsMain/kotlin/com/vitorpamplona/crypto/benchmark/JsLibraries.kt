@@ -113,6 +113,7 @@ external object NobleMlKem {
 @JsNonModule
 external object NobleMlDsa {
     val ml_dsa44: dynamic
+    val ml_dsa87: dynamic
 }
 
 // X-Wing is noble's ml_kem768_x25519.
