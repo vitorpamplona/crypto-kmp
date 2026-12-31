@@ -468,6 +468,48 @@ final object com.vitorpamplona.crypto.mldsa/MlDsa44 { // com.vitorpamplona.crypt
     }
 }
 
+final object com.vitorpamplona.crypto.mldsa/MlDsa87 { // com.vitorpamplona.crypto.mldsa/MlDsa87|null[0]
+    final const val MAX_CONTEXT_SIZE // com.vitorpamplona.crypto.mldsa/MlDsa87.MAX_CONTEXT_SIZE|{}MAX_CONTEXT_SIZE[0]
+        final fun <get-MAX_CONTEXT_SIZE>(): kotlin/Int // com.vitorpamplona.crypto.mldsa/MlDsa87.MAX_CONTEXT_SIZE.<get-MAX_CONTEXT_SIZE>|<get-MAX_CONTEXT_SIZE>(){}[0]
+    final const val PRIVATE_KEY_SIZE // com.vitorpamplona.crypto.mldsa/MlDsa87.PRIVATE_KEY_SIZE|{}PRIVATE_KEY_SIZE[0]
+        final fun <get-PRIVATE_KEY_SIZE>(): kotlin/Int // com.vitorpamplona.crypto.mldsa/MlDsa87.PRIVATE_KEY_SIZE.<get-PRIVATE_KEY_SIZE>|<get-PRIVATE_KEY_SIZE>(){}[0]
+    final const val PUBLIC_KEY_SIZE // com.vitorpamplona.crypto.mldsa/MlDsa87.PUBLIC_KEY_SIZE|{}PUBLIC_KEY_SIZE[0]
+        final fun <get-PUBLIC_KEY_SIZE>(): kotlin/Int // com.vitorpamplona.crypto.mldsa/MlDsa87.PUBLIC_KEY_SIZE.<get-PUBLIC_KEY_SIZE>|<get-PUBLIC_KEY_SIZE>(){}[0]
+    final const val SEED_SIZE // com.vitorpamplona.crypto.mldsa/MlDsa87.SEED_SIZE|{}SEED_SIZE[0]
+        final fun <get-SEED_SIZE>(): kotlin/Int // com.vitorpamplona.crypto.mldsa/MlDsa87.SEED_SIZE.<get-SEED_SIZE>|<get-SEED_SIZE>(){}[0]
+    final const val SIGNATURE_SIZE // com.vitorpamplona.crypto.mldsa/MlDsa87.SIGNATURE_SIZE|{}SIGNATURE_SIZE[0]
+        final fun <get-SIGNATURE_SIZE>(): kotlin/Int // com.vitorpamplona.crypto.mldsa/MlDsa87.SIGNATURE_SIZE.<get-SIGNATURE_SIZE>|<get-SIGNATURE_SIZE>(){}[0]
+
+    final fun generateKeyPair(): com.vitorpamplona.crypto.mldsa/MlDsaKeyPair // com.vitorpamplona.crypto.mldsa/MlDsa87.generateKeyPair|generateKeyPair(){}[0]
+    final fun keyPairFromSeed(kotlin/ByteArray): com.vitorpamplona.crypto.mldsa/MlDsaKeyPair // com.vitorpamplona.crypto.mldsa/MlDsa87.keyPairFromSeed|keyPairFromSeed(kotlin.ByteArray){}[0]
+    final fun sign(com.vitorpamplona.crypto.mldsa/MlDsa87.PrivateKey, kotlin/ByteArray, kotlin/ByteArray = ..., kotlin/Boolean = ...): kotlin/ByteArray // com.vitorpamplona.crypto.mldsa/MlDsa87.sign|sign(com.vitorpamplona.crypto.mldsa.MlDsa87.PrivateKey;kotlin.ByteArray;kotlin.ByteArray;kotlin.Boolean){}[0]
+    final fun sign(kotlin/ByteArray, kotlin/ByteArray, kotlin/ByteArray = ..., kotlin/Boolean = ...): kotlin/ByteArray // com.vitorpamplona.crypto.mldsa/MlDsa87.sign|sign(kotlin.ByteArray;kotlin.ByteArray;kotlin.ByteArray;kotlin.Boolean){}[0]
+    final fun verify(com.vitorpamplona.crypto.mldsa/MlDsa87.PublicKey, kotlin/ByteArray, kotlin/ByteArray, kotlin/ByteArray = ...): kotlin/Boolean // com.vitorpamplona.crypto.mldsa/MlDsa87.verify|verify(com.vitorpamplona.crypto.mldsa.MlDsa87.PublicKey;kotlin.ByteArray;kotlin.ByteArray;kotlin.ByteArray){}[0]
+    final fun verify(kotlin/ByteArray, kotlin/ByteArray, kotlin/ByteArray, kotlin/ByteArray = ...): kotlin/Boolean // com.vitorpamplona.crypto.mldsa/MlDsa87.verify|verify(kotlin.ByteArray;kotlin.ByteArray;kotlin.ByteArray;kotlin.ByteArray){}[0]
+
+    final class PrivateKey : kotlin/AutoCloseable { // com.vitorpamplona.crypto.mldsa/MlDsa87.PrivateKey|null[0]
+        final fun close() // com.vitorpamplona.crypto.mldsa/MlDsa87.PrivateKey.close|close(){}[0]
+        final fun toByteArray(): kotlin/ByteArray // com.vitorpamplona.crypto.mldsa/MlDsa87.PrivateKey.toByteArray|toByteArray(){}[0]
+        final fun toString(): kotlin/String // com.vitorpamplona.crypto.mldsa/MlDsa87.PrivateKey.toString|toString(){}[0]
+        final fun wipe() // com.vitorpamplona.crypto.mldsa/MlDsa87.PrivateKey.wipe|wipe(){}[0]
+
+        final object Companion { // com.vitorpamplona.crypto.mldsa/MlDsa87.PrivateKey.Companion|null[0]
+            final fun fromBytes(kotlin/ByteArray): com.vitorpamplona.crypto.mldsa/MlDsa87.PrivateKey // com.vitorpamplona.crypto.mldsa/MlDsa87.PrivateKey.Companion.fromBytes|fromBytes(kotlin.ByteArray){}[0]
+        }
+    }
+
+    final class PublicKey { // com.vitorpamplona.crypto.mldsa/MlDsa87.PublicKey|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // com.vitorpamplona.crypto.mldsa/MlDsa87.PublicKey.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // com.vitorpamplona.crypto.mldsa/MlDsa87.PublicKey.hashCode|hashCode(){}[0]
+        final fun toByteArray(): kotlin/ByteArray // com.vitorpamplona.crypto.mldsa/MlDsa87.PublicKey.toByteArray|toByteArray(){}[0]
+        final fun toString(): kotlin/String // com.vitorpamplona.crypto.mldsa/MlDsa87.PublicKey.toString|toString(){}[0]
+
+        final object Companion { // com.vitorpamplona.crypto.mldsa/MlDsa87.PublicKey.Companion|null[0]
+            final fun fromBytes(kotlin/ByteArray): com.vitorpamplona.crypto.mldsa/MlDsa87.PublicKey // com.vitorpamplona.crypto.mldsa/MlDsa87.PublicKey.Companion.fromBytes|fromBytes(kotlin.ByteArray){}[0]
+        }
+    }
+}
+
 final object com.vitorpamplona.crypto.mlkem/MlKem1024 { // com.vitorpamplona.crypto.mlkem/MlKem1024|null[0]
     final const val CIPHERTEXT_SIZE // com.vitorpamplona.crypto.mlkem/MlKem1024.CIPHERTEXT_SIZE|{}CIPHERTEXT_SIZE[0]
         final fun <get-CIPHERTEXT_SIZE>(): kotlin/Int // com.vitorpamplona.crypto.mlkem/MlKem1024.CIPHERTEXT_SIZE.<get-CIPHERTEXT_SIZE>|<get-CIPHERTEXT_SIZE>(){}[0]

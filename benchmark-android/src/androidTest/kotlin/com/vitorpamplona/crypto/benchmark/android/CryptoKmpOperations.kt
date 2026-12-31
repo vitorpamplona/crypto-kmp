@@ -34,6 +34,7 @@ import com.vitorpamplona.crypto.hpke.HpkeKem
 import com.vitorpamplona.crypto.kdf.Hkdf
 import com.vitorpamplona.crypto.mac.MacInstance
 import com.vitorpamplona.crypto.mldsa.MlDsa44
+import com.vitorpamplona.crypto.mldsa.MlDsa87
 import com.vitorpamplona.crypto.mlkem.MlKem1024
 import com.vitorpamplona.crypto.mlkem.MlKem768
 import com.vitorpamplona.crypto.xwing.XWing
@@ -54,7 +55,9 @@ class CryptoKmpOperations : Operations {
     val mlKem1024 = MlKem1024.keyPairFromSeed(Inputs.mlKemSeed)
     val mlKem1024Ciphertext: ByteArray = MlKem1024.encapsulate(mlKem1024.encapsulationKey).ciphertext
     val mlDsa = MlDsa44.keyPairFromSeed(Inputs.mlDsaSeed)
+    val mlDsa87 = MlDsa87.keyPairFromSeed(Inputs.mlDsaSeed)
     private val mlDsaSignature = MlDsa44.sign(mlDsa.privateKey, Inputs.message1k)
+    private val mlDsa87Signature = MlDsa87.sign(mlDsa87.privateKey, Inputs.message1k)
     val xWingPublic = XWing.publicKey(Inputs.xWingSeed)
     val xWingCiphertext: ByteArray = XWing.encapsulate(xWingPublic).ciphertext
     val hpkeXWing = Hpke(HpkeKem.XWING, HpkeKdf.HKDF_SHA256, HpkeAead.AES_128_GCM)
@@ -126,6 +129,12 @@ class CryptoKmpOperations : Operations {
     override fun mlDsa44Sign() = MlDsa44.sign(mlDsa.privateKey, Inputs.message1k)
 
     override fun mlDsa44Verify() = MlDsa44.verify(mlDsa.publicKey, Inputs.message1k, mlDsaSignature)
+
+    override fun mlDsa87KeyGen() = MlDsa87.keyPairFromSeed(Inputs.mlDsaSeed).publicKey
+
+    override fun mlDsa87Sign() = MlDsa87.sign(mlDsa87.privateKey, Inputs.message1k)
+
+    override fun mlDsa87Verify() = MlDsa87.verify(mlDsa87.publicKey, Inputs.message1k, mlDsa87Signature)
 
     override fun xWingKeyGen() = XWing.publicKey(Inputs.xWingSeed)
 

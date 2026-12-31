@@ -83,6 +83,12 @@ interface Operations {
 
     fun mlDsa44Verify(): Boolean? = null
 
+    fun mlDsa87KeyGen(): ByteArray? = null
+
+    fun mlDsa87Sign(): ByteArray? = null
+
+    fun mlDsa87Verify(): Boolean? = null
+
     fun xWingKeyGen(): ByteArray? = null
 
     fun xWingEncaps(): ByteArray? = null

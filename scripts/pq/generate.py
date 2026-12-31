@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Turns the official ML-KEM-768 and -1024, ML-DSA-44, X-Wing and HPKE test vectors into Kotlin data for commonTest.
+"""Turns the official ML-KEM-768 and -1024, ML-DSA-44 and -87, X-Wing and HPKE test vectors into Kotlin data for commonTest.
 
 Usage: python3 -I scripts/pq/generate.py <dir>
 
@@ -9,7 +9,8 @@ Usage: python3 -I scripts/pq/generate.py <dir>
       https://github.com/usnistgov/ACVP-Server/tree/master/gen-val/json-files (public domain);
   mlkem_768_test.json, mlkem_768_encaps_test.json, mlkem_768_semi_expanded_decaps_test.json,
   the same three for mlkem_1024,
-  mldsa_44_sign_seed_test.json, mldsa_44_sign_noseed_test.json, mldsa_44_verify_test.json from
+  mldsa_44_sign_seed_test.json, mldsa_44_sign_noseed_test.json, mldsa_44_verify_test.json
+  and the same three for mldsa_87 from
       https://github.com/C2SP/wycheproof/tree/main/testvectors_v1 (Apache License 2.0);
   xwing-test-vectors.json, the draft-connolly-cfrg-xwing-kem-06 vectors as the x-wing 0.1.1 crate
       ships them (tests/test-vectors.json);
@@ -115,8 +116,9 @@ def mlkem_acvp(src, header, size):
         "and ML-KEM-encapDecap-FIPS203 (sha256 %s), internalProjection.json, %s. Public domain." % (edh, name)])
 
 
-# sigGen 112 (internal interface, deterministic) is the one ACVP vector whose signing reaches
-# MakeHint's (a0 == -gamma2 and a1 != 0) case: without it that term is untested.
+# sigGen 112 (ML-DSA-44, internal interface, deterministic) is the one ACVP vector of that set
+# whose signing reaches MakeHint's (a0 == -gamma2 and a1 != 0) case: without it that term is
+# untested.
 KEEP_SIGGEN = {112}
 
 
@@ -128,12 +130,13 @@ def interface(g):
     return "ext" if g["signatureInterface"] == "external" else "int"
 
 
-def mldsa_acvp(src, header):
+def mldsa_acvp(src, header, size):
+    name = "ML-DSA-%d" % size
     kg, kgh = acvp(src, "ML-DSA-keyGen-FIPS204")
-    keygen = [[str(t["tcId"]), t["seed"], h(t["pk"]), h(t["sk"])] for g in groups(kg, "ML-DSA-44") for t in g["tests"]]
+    keygen = [[str(t["tcId"]), t["seed"], h(t["pk"]), h(t["sk"])] for g in groups(kg, name) for t in g["tests"]]
     sg, sgh = acvp(src, "ML-DSA-sigGen-FIPS204")
     siggen = []
-    for g in groups(sg, "ML-DSA-44"):
+    for g in groups(sg, name):
         i = interface(g)
         if i is None:
             continue
@@ -144,7 +147,7 @@ def mldsa_acvp(src, header):
             siggen.append([str(t["tcId"]), i, t["sk"], t.get("message", t.get("mu")), t.get("context", ""), rnd, h(t["signature"])])
     sv, svh = acvp(src, "ML-DSA-sigVer-FIPS204")
     sigver = []
-    for g in groups(sv, "ML-DSA-44"):
+    for g in groups(sv, name):
         i = interface(g)
         if i is None:
             continue
@@ -152,15 +155,15 @@ def mldsa_acvp(src, header):
         chosen = [t for t in ordered if t["testPassed"]][:1] + [t for t in ordered if not t["testPassed"]][:3]
         for t in sorted(chosen, key=lambda t: t["tcId"]):
             sigver.append([str(t["tcId"]), i, str(t["testPassed"]).lower(), t["pk"], t.get("message", t.get("mu")), t.get("context", ""), t["signature"]])
-    write(header, "AcvpMlDsa44.kt", [
-        ("ACVP_MLDSA44_KEYGEN", "tcId|seed|#sha256(pk)|#sha256(sk)", keygen),
-        ("ACVP_MLDSA44_SIGGEN", "tcId|interface (ext, int, mu)|sk|message or mu|context|rnd|#sha256(signature)", siggen),
+    write(header, "AcvpMlDsa%d.kt" % size, [
+        ("ACVP_MLDSA%d_KEYGEN" % size, "tcId|seed|#sha256(pk)|#sha256(sk)", keygen),
+        ("ACVP_MLDSA%d_SIGGEN" % size, "tcId|interface (ext, int, mu)|sk|message or mu|context|rnd|#sha256(signature)", siggen),
     ], ["NIST ACVP-Server gen-val/json-files ML-DSA-keyGen-FIPS204 (sha256 %s)" % kgh,
-        "and ML-DSA-sigGen-FIPS204 (sha256 %s), internalProjection.json, ML-DSA-44, pure. Public domain." % sgh])
-    write(header, "AcvpMlDsa44Verify.kt", [
-        ("ACVP_MLDSA44_SIGVER", "tcId|interface (ext, int, mu)|passed|pk|message or mu|context|signature", sigver),
+        "and ML-DSA-sigGen-FIPS204 (sha256 %s), internalProjection.json, %s, pure. Public domain." % (sgh, name)])
+    write(header, "AcvpMlDsa%dVerify.kt" % size, [
+        ("ACVP_MLDSA%d_SIGVER" % size, "tcId|interface (ext, int, mu)|passed|pk|message or mu|context|signature", sigver),
     ], ["NIST ACVP-Server gen-val/json-files ML-DSA-sigVer-FIPS204 (sha256 %s)," % svh,
-        "internalProjection.json, ML-DSA-44, pure. Public domain."])
+        "internalProjection.json, %s, pure. Public domain." % name])
 
 
 def sig_field(t):
@@ -213,26 +216,26 @@ def wycheproof_mlkem(src, header, size):
 KEEP_VERIFY_FLAGS = {"InvalidHintsEncoding", "InvalidContext"}
 
 
-def wycheproof_mldsa(src, header):
-    s, sh = load(src, "mldsa_44_sign_seed_test.json")
+def wycheproof_mldsa(src, header, size):
+    s, sh = load(src, "mldsa_%d_sign_seed_test.json" % size)
     seed = []
     for g in s["testGroups"]:
         for t in g["tests"]:
             seed.append([str(t["tcId"]), t["result"], flags(t), g["privateSeed"], t.get("msg", ""), t.get("mu", ""), t.get("ctx", ""), sig_field(t)])
-    n, nh = load(src, "mldsa_44_sign_noseed_test.json")
+    n, nh = load(src, "mldsa_%d_sign_noseed_test.json" % size)
     keys, noseed = [], []
     for g in n["testGroups"]:
         keys.append([g["privateKey"], g.get("publicKey") or ""])
         for t in g["tests"]:
             noseed.append([str(t["tcId"]), t["result"], flags(t), str(len(keys) - 1), t.get("msg", ""), t.get("mu", ""), t.get("ctx", ""), sig_field(t)])
-    write(header, "WycheproofMlDsa44Sign.kt", [
-        ("WYCHEPROOF_MLDSA44_SIGN_SEED", "tcId|result|flags|privateSeed|msg|mu (instead of msg)|ctx|#sha256(sig), or the whole sig when Randomized", seed),
-        ("WYCHEPROOF_MLDSA44_NOSEED_KEYS", "privateKey|publicKey, one per test group", keys),
-        ("WYCHEPROOF_MLDSA44_SIGN_NOSEED", "tcId|result|flags|index into WYCHEPROOF_MLDSA44_NOSEED_KEYS|msg|mu (instead of msg)|ctx|#sha256(sig), or the whole sig when Randomized", noseed),
-    ], ["Project Wycheproof testvectors_v1: mldsa_44_sign_seed_test.json (sha256 %s)," % sh,
-        "mldsa_44_sign_noseed_test.json (sha256 %s)." % nh,
+    write(header, "WycheproofMlDsa%dSign.kt" % size, [
+        ("WYCHEPROOF_MLDSA%d_SIGN_SEED" % size, "tcId|result|flags|privateSeed|msg|mu (instead of msg)|ctx|#sha256(sig), or the whole sig when Randomized", seed),
+        ("WYCHEPROOF_MLDSA%d_NOSEED_KEYS" % size, "privateKey|publicKey, one per test group", keys),
+        ("WYCHEPROOF_MLDSA%d_SIGN_NOSEED" % size, "tcId|result|flags|index into WYCHEPROOF_MLDSA%d_NOSEED_KEYS|msg|mu (instead of msg)|ctx|#sha256(sig), or the whole sig when Randomized" % size, noseed),
+    ], ["Project Wycheproof testvectors_v1: mldsa_%d_sign_seed_test.json (sha256 %s)," % (size, sh),
+        "mldsa_%d_sign_noseed_test.json (sha256 %s)." % (size, nh),
         "Copyright Google LLC and the Wycheproof contributors, Apache License 2.0 (see ../wycheproof/LICENSE)."])
-    v, vh = load(src, "mldsa_44_verify_test.json")
+    v, vh = load(src, "mldsa_%d_verify_test.json" % size)
     pks, rows, seen = [], [], {}
     for g in v["testGroups"]:
         pks.append([g["publicKey"]])
@@ -248,10 +251,10 @@ def wycheproof_mldsa(src, header):
     remap = {old: new for new, old in enumerate(used)}
     for r in rows:
         r[3] = str(remap[int(r[3])])
-    write(header, "WycheproofMlDsa44Verify.kt", [
-        ("WYCHEPROOF_MLDSA44_VERIFY_KEYS", "publicKey, one per test group used below", [pks[i] for i in used]),
-        ("WYCHEPROOF_MLDSA44_VERIFY", "tcId|result|flags|index into WYCHEPROOF_MLDSA44_VERIFY_KEYS|msg|mu (instead of msg)|ctx|sig", rows),
-    ], ["Project Wycheproof testvectors_v1: mldsa_44_verify_test.json (sha256 %s), every" % vh,
+    write(header, "WycheproofMlDsa%dVerify.kt" % size, [
+        ("WYCHEPROOF_MLDSA%d_VERIFY_KEYS" % size, "publicKey, one per test group used below", [pks[i] for i in used]),
+        ("WYCHEPROOF_MLDSA%d_VERIFY" % size, "tcId|result|flags|index into WYCHEPROOF_MLDSA%d_VERIFY_KEYS|msg|mu (instead of msg)|ctx|sig" % size, rows),
+    ], ["Project Wycheproof testvectors_v1: mldsa_%d_verify_test.json (sha256 %s), every" % (size, vh),
         "InvalidHintsEncoding and InvalidContext vector and at most two of every other result and flag set.",
         "Copyright Google LLC and the Wycheproof contributors, Apache License 2.0 (see ../wycheproof/LICENSE)."])
 
@@ -347,10 +350,12 @@ def main(src):
     generators = [
         (mlkem_acvp, "ML-KEM-keyGen-FIPS203", 768),
         (mlkem_acvp, "ML-KEM-keyGen-FIPS203", 1024),
-        (mldsa_acvp, "ML-DSA-keyGen-FIPS204"),
+        (mldsa_acvp, "ML-DSA-keyGen-FIPS204", 44),
+        (mldsa_acvp, "ML-DSA-keyGen-FIPS204", 87),
         (wycheproof_mlkem, "mlkem_768_test.json", 768),
         (wycheproof_mlkem, "mlkem_1024_test.json", 1024),
-        (wycheproof_mldsa, "mldsa_44_sign_seed_test.json"),
+        (wycheproof_mldsa, "mldsa_44_sign_seed_test.json", 44),
+        (wycheproof_mldsa, "mldsa_87_sign_seed_test.json", 87),
         (xwing, "xwing-test-vectors.json"),
         (hpke, "hpke-test-vectors.json"),
         (wycheproof_hpke, "hpke_x25519_decrypt_test.json"),

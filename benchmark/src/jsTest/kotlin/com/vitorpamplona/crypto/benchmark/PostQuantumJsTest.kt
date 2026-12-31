@@ -21,6 +21,7 @@
 package com.vitorpamplona.crypto.benchmark
 
 import com.vitorpamplona.crypto.mldsa.MlDsa44
+import com.vitorpamplona.crypto.mldsa.MlDsa87
 import com.vitorpamplona.crypto.mlkem.MlKem1024
 import com.vitorpamplona.crypto.mlkem.MlKem768
 import com.vitorpamplona.crypto.xwing.XWing
@@ -116,6 +117,28 @@ class PostQuantumJsTest {
             assertTrue(node.mlDsa44Verify())
         }
         assertTrue(kmp.mlDsa44Verify())
+    }
+
+    @Test
+    fun mlDsa87() {
+        same(kmp.mlDsa87KeyGen(), noble.mlDsa87KeyGen())
+        if (node.hasPostQuantum) same(kmp.mlDsa87KeyGen(), node.mlDsa87KeyGenFromSeed())
+
+        // Deterministic signing gives the same bytes.
+        val deterministic = MlDsa87.sign(kmp.mlDsa87.privateKey, Inputs.message1k, deterministic = true)
+        same(deterministic, NobleMlDsa.ml_dsa87.sign(uint8(Inputs.message1k), noble.mlDsa87.secretKey, js("({ extraEntropy: false })")) as Any)
+
+        // Hedged: each one's signature verifies in the others.
+        val hedged = kmp.mlDsa87Sign()
+        assertTrue(NobleMlDsa.ml_dsa87.verify(uint8(hedged), uint8(Inputs.message1k), noble.mlDsa87.publicKey) as Boolean)
+        assertTrue(MlDsa87.verify(kmp.mlDsa87.publicKey, Inputs.message1k, bytes(noble.mlDsa87Sign())))
+        assertTrue(noble.mlDsa87Verify())
+        if (node.hasPostQuantum) {
+            assertTrue(nodeCrypto.verify(null, Inputs.message1k, node.mlDsa87Public, hedged) as Boolean)
+            assertTrue(MlDsa87.verify(kmp.mlDsa87.publicKey, Inputs.message1k, bytes(node.mlDsa87Sign())))
+            assertTrue(node.mlDsa87Verify())
+        }
+        assertTrue(kmp.mlDsa87Verify())
     }
 
     @Test

@@ -604,6 +604,47 @@ The phone is a Xiaomi 23122PCD1G (Snapdragon 7s Gen 2, Android 16): medians of `
 after Microbenchmark's warm-up. There it takes 0.68-0.70× of Bouncy Castle's time; the
 provider has no ML-KEM that the benchmark can call.
 
+### ML-DSA-87
+
+Measured separately, on another machine (Apple M4, macOS; JetBrains Runtime 25.0.4.1), so its times
+don't compare with the tables above: µs per operation on a 1 KiB message (hedged signing),
+3 warm-up and 5 measured half-second iterations, against Bouncy Castle 1.87, JCA (SUN), noble 0.8
+and node:crypto. As above, JCA and node:crypto generate a fresh key pair, and the others derive it
+from the seed. "Prepared" takes a parsed `PrivateKey` or `PublicKey`.
+
+| | crypto-kmp | Bouncy Castle | JCA | noble | node:crypto |
+|---|---:|---:|---:|---:|---:|
+| JVM, key pair from seed | 110 | 103 | 69.1 | — | — |
+| JVM, sign | 325 | 340 | 154 | — | — |
+| JVM, verify | 120 | 116 | 61.7 | — | — |
+| JVM, sign, prepared | 225 | — | — | — | — |
+| JVM, verify, prepared | 33.8 | — | — | — | — |
+| Android phone, key pair from seed | 409 | 493 | — | — | — |
+| Android phone, sign | 1,019 | 1,286 | — | — | — |
+| Android phone, verify | 404 | 518 | — | — | — |
+| Kotlin/JS, key pair from seed | 368 | — | — | 209 | 117 |
+| Kotlin/JS, sign | 805 | — | — | 454 | 480 |
+| Kotlin/JS, verify | 364 | — | — | 209 | 119 |
+| Kotlin/JS, sign, prepared | 457 | — | — | — | — |
+| Kotlin/JS, verify, prepared | 64.9 | — | — | — | — |
+| Kotlin/Wasm, key pair from seed | 194 | — | — | — | — |
+| Kotlin/Wasm, sign | 590 | — | — | — | — |
+| Kotlin/Wasm, verify | 194 | — | — | — | — |
+| Kotlin/Wasm, sign, prepared | 407 | — | — | — | — |
+| Kotlin/Wasm, verify, prepared | 57.2 | — | — | — | — |
+
+ML-DSA-87 is Kotlin on every platform, with no JCA backend yet: on the JVM that is within 1.07× of
+Bouncy Castle and 1.6-2.1× behind SUN. Kotlin/JS is 1.7-1.8× behind noble; Wasm is 1.3× behind it
+on signing and takes 0.93× its time on the rest. A parsed public key saves most of a verification,
+which is expanding the matrix A. The signing rows are the noisiest (up to ±9% on the JVM): how often
+a signature restarts is random.
+ML-DSA-44 runs on the same core now. Before and after that change, on the Kotlin code (JCA off), it
+measured 0.99-1.01× on the JVM, 0.99-1.02× on Kotlin/JS and on the phone, and 0.92-0.97× on Wasm.
+
+The phone is a Xiaomi 23122PCD1G (Snapdragon 7s Gen 2, Android 16): medians of `:benchmark-android`
+after Microbenchmark's warm-up. There it takes 0.78-0.83× of Bouncy Castle's time; the
+provider has no ML-DSA-87.
+
 ### Android and Apple: not measured
 
 There is no device here, and Microbenchmark refuses an emulator. `:benchmark-android` has every

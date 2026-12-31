@@ -21,23 +21,119 @@
 package com.vitorpamplona.crypto.fullvectors
 
 import com.vitorpamplona.crypto.mldsa.MlDsa44
+import com.vitorpamplona.crypto.mldsa.MlDsa87
+import com.vitorpamplona.crypto.mldsa.MlDsaCore
 import com.vitorpamplona.crypto.mldsa.MlDsaPoly
+import com.vitorpamplona.crypto.mldsa.MlDsaPrivateKey
+import com.vitorpamplona.crypto.mldsa.MlDsaPublicKey
 import com.vitorpamplona.crypto.sha3.Shake
 import kotlin.math.abs
 import kotlin.test.Test
 
 /**
- * Every ML-DSA-44 vector of NIST ACVP (keyGen, sigGen FIPS204 and FIPS204-tr1, sigVer),
+ * Every ML-DSA-44 and ML-DSA-87 vector of NIST ACVP (keyGen, sigGen FIPS204 and FIPS204-tr1, sigVer),
  * Wycheproof (sign with seed, sign with an expanded key, verify) and CCTV's accumulated tests.
- * HashML-DSA (pre-hash) groups and ML-DSA-65/87 are counted as not applicable.
+ * HashML-DSA (pre-hash) groups and ML-DSA-65 are counted as not applicable.
  *
  * Signing is checked through each interface ACVP names: the external one through
  * ML-DSA.Sign_internal on M' = 0 || |ctx| || ctx || M (and the public [MlDsa44.sign] for the
  * deterministic groups), the internal one on M' directly, and external mu through
- * [MlDsa44.signMu]; every signature produced is verified again.
+ * [MlDsaCore.signMu]; every signature produced is verified again.
  */
 class MlDsaFullVectorsTest {
     private val zeros32 = ByteArray(32)
+
+    /** The public and internal calls of one parameter set, with parsed keys as the core's own. */
+    private class Dsa(
+        private val core: MlDsaCore,
+        val sign: (ByteArray, ByteArray, ByteArray) -> ByteArray,
+        val verify: (ByteArray, ByteArray, ByteArray, ByteArray) -> Boolean,
+    ) {
+        val publicKeySize = core.publicKeySize
+
+        fun keyPairFromSeed(seed: ByteArray) = core.keyPairFromSeed(seed)
+
+        fun privateKey(sk: ByteArray) = core.privateKey(sk)
+
+        fun publicKey(pk: ByteArray) = core.publicKey(pk)
+
+        fun sign(
+            sk: MlDsaPrivateKey,
+            msg: ByteArray,
+            ctx: ByteArray,
+        ) = core.sign(sk, msg, ctx, deterministic = true)
+
+        fun verify(
+            pk: MlDsaPublicKey,
+            msg: ByteArray,
+            sig: ByteArray,
+            ctx: ByteArray,
+        ) = core.verify(pk, msg, sig, ctx)
+
+        fun signInternal(
+            sk: ByteArray,
+            m: ByteArray,
+            rnd: ByteArray,
+        ) = core.signInternal(sk, m, rnd)
+
+        fun signInternal(
+            sk: MlDsaPrivateKey,
+            m: ByteArray,
+            rnd: ByteArray,
+        ) = core.signInternal(sk, m, rnd)
+
+        fun signMu(
+            sk: ByteArray,
+            mu: ByteArray,
+            rnd: ByteArray,
+        ) = core.signMu(sk, mu, rnd)
+
+        fun signMu(
+            sk: MlDsaPrivateKey,
+            mu: ByteArray,
+            rnd: ByteArray,
+        ) = core.signMu(sk, mu, rnd)
+
+        fun verifyInternal(
+            pk: ByteArray,
+            m: ByteArray,
+            sig: ByteArray,
+        ) = core.verifyInternal(pk, m, sig)
+
+        fun verifyInternal(
+            pk: MlDsaPublicKey,
+            m: ByteArray,
+            sig: ByteArray,
+        ) = core.verifyInternal(pk, m, sig)
+
+        fun verifyMu(
+            pk: ByteArray,
+            mu: ByteArray,
+            sig: ByteArray,
+        ) = core.verifyMu(pk, mu, sig)
+
+        fun verifyMu(
+            pk: MlDsaPublicKey,
+            mu: ByteArray,
+            sig: ByteArray,
+        ) = core.verifyMu(pk, mu, sig)
+    }
+
+    private val sets =
+        mapOf(
+            "ML-DSA-44" to
+                Dsa(
+                    MlDsa44.core,
+                    { sk, msg, ctx -> MlDsa44.sign(sk, msg, ctx, deterministic = true) },
+                    { pk, msg, sig, ctx -> MlDsa44.verify(pk, msg, sig, ctx) },
+                ),
+            "ML-DSA-87" to
+                Dsa(
+                    MlDsa87.core,
+                    { sk, msg, ctx -> MlDsa87.sign(sk, msg, ctx, deterministic = true) },
+                    { pk, msg, sig, ctx -> MlDsa87.verify(pk, msg, sig, ctx) },
+                ),
+        )
 
     private fun messagePrime(
         msg: ByteArray,
@@ -51,13 +147,14 @@ class MlDsaFullVectorsTest {
         for (g in doc.objs("testGroups")) {
             val ps = g.str("parameterSet")
             val s = report.set("ACVP", "keyGen FIPS204 tg${g.int("tgId")} $ps")
-            if (ps != "ML-DSA-44") {
+            val dsa = sets[ps]
+            if (dsa == null) {
                 s.na("$ps not implemented", g.list("tests").size)
                 continue
             }
             for (t in g.objs("tests")) {
                 s.check("tcId=${t.int("tcId")}") {
-                    val kp = MlDsa44.keyPairFromSeed(t.bytes("seed"))
+                    val kp = dsa.keyPairFromSeed(t.bytes("seed"))
                     diff("pk", kp.publicKey, t.str("pk")) ?: diff("sk", kp.privateKey, t.str("sk"))
                 }
             }
@@ -84,7 +181,8 @@ class MlDsaFullVectorsTest {
                 val ps = g.str("parameterSet")
                 val s = report.set("ACVP", "${rev.removePrefix("ML-DSA-")} ${groupName(g)}")
                 val n = g.list("tests").size
-                if (ps != "ML-DSA-44") {
+                val dsa = sets[ps]
+                if (dsa == null) {
                     s.na("$ps not implemented", n)
                     continue
                 }
@@ -99,7 +197,7 @@ class MlDsaFullVectorsTest {
                     s.check("tcId=${t.int("tcId")}") {
                         val sk =
                             if (g.strOrNull("keyFormat") == "seed") {
-                                val kp = MlDsa44.keyPairFromSeed(t.bytes("seed"))
+                                val kp = dsa.keyPairFromSeed(t.bytes("seed"))
                                 diff("sk from seed", kp.privateKey, t.str("sk"))?.let { return@check it }
                                 diff("pk from seed", kp.publicKey, t.str("pk"))?.let { return@check it }
                                 kp.privateKey
@@ -109,25 +207,25 @@ class MlDsaFullVectorsTest {
                         val pk = t.bytes("pk")
                         val rnd = if (deterministic) zeros32 else t.bytes("rnd")
                         val want = t.str("signature")
-                        parsedSign(sk, pk, mu, iface, t, rnd, want)?.let { return@check it }
+                        parsedSign(dsa, sk, pk, mu, iface, t, rnd, want)?.let { return@check it }
                         when {
                             mu -> {
-                                val sig = MlDsa44.signMu(sk, t.bytes("mu"), rnd)
-                                diff("signature", sig, want) ?: if (MlDsa44.verifyMu(pk, t.bytes("mu"), sig)) null else "verifyMu rejected it"
+                                val sig = dsa.signMu(sk, t.bytes("mu"), rnd)
+                                diff("signature", sig, want) ?: if (dsa.verifyMu(pk, t.bytes("mu"), sig)) null else "verifyMu rejected it"
                             }
 
                             iface == "internal" -> {
-                                val sig = MlDsa44.signInternal(sk, t.bytes("message"), rnd)
-                                diff("signature", sig, want) ?: if (MlDsa44.verifyInternal(pk, t.bytes("message"), sig)) null else "verifyInternal rejected it"
+                                val sig = dsa.signInternal(sk, t.bytes("message"), rnd)
+                                diff("signature", sig, want) ?: if (dsa.verifyInternal(pk, t.bytes("message"), sig)) null else "verifyInternal rejected it"
                             }
 
                             else -> {
                                 val msg = t.bytes("message")
                                 val ctx = t.bytes("context")
-                                val sig = MlDsa44.signInternal(sk, messagePrime(msg, ctx), rnd)
+                                val sig = dsa.signInternal(sk, messagePrime(msg, ctx), rnd)
                                 diff("signature", sig, want)
-                                    ?: (if (deterministic) diff("sign(deterministic)", MlDsa44.sign(sk, msg, ctx, deterministic = true), want) else null)
-                                    ?: if (MlDsa44.verify(pk, msg, sig, ctx)) null else "verify rejected it"
+                                    ?: (if (deterministic) diff("sign(deterministic)", dsa.sign(sk, msg, ctx), want) else null)
+                                    ?: if (dsa.verify(pk, msg, sig, ctx)) null else "verify rejected it"
                             }
                         }
                     }
@@ -139,6 +237,7 @@ class MlDsaFullVectorsTest {
 
     /** One ACVP sigGen case through the parsed keys: null when it signs the vector's bytes and verifies. */
     private fun parsedSign(
+        dsa: Dsa,
         sk: ByteArray,
         pk: ByteArray,
         mu: Boolean,
@@ -147,24 +246,24 @@ class MlDsaFullVectorsTest {
         rnd: ByteArray,
         want: String,
     ): String? {
-        val key = MlDsa44.PrivateKey.fromBytes(sk)
-        val pkey = MlDsa44.PublicKey.fromBytes(pk)
+        val key = dsa.privateKey(sk)
+        val pkey = dsa.publicKey(pk)
         return when {
             mu -> {
-                val sig = MlDsa44.signMu(key, t.bytes("mu"), rnd)
-                diff("signature (parsed key)", sig, want) ?: if (MlDsa44.verifyMu(pkey, t.bytes("mu"), sig)) null else "verifyMu (parsed key) rejected it"
+                val sig = dsa.signMu(key, t.bytes("mu"), rnd)
+                diff("signature (parsed key)", sig, want) ?: if (dsa.verifyMu(pkey, t.bytes("mu"), sig)) null else "verifyMu (parsed key) rejected it"
             }
 
             iface == "internal" -> {
-                val sig = MlDsa44.signInternal(key, t.bytes("message"), rnd)
-                diff("signature (parsed key)", sig, want) ?: if (MlDsa44.verifyInternal(pkey, t.bytes("message"), sig)) null else "verifyInternal (parsed key) rejected it"
+                val sig = dsa.signInternal(key, t.bytes("message"), rnd)
+                diff("signature (parsed key)", sig, want) ?: if (dsa.verifyInternal(pkey, t.bytes("message"), sig)) null else "verifyInternal (parsed key) rejected it"
             }
 
             else -> {
                 val msg = t.bytes("message")
                 val ctx = t.bytes("context")
-                val sig = MlDsa44.signInternal(key, messagePrime(msg, ctx), rnd)
-                diff("signature (parsed key)", sig, want) ?: if (MlDsa44.verify(pkey, msg, sig, ctx)) null else "verify (parsed key) rejected it"
+                val sig = dsa.signInternal(key, messagePrime(msg, ctx), rnd)
+                diff("signature (parsed key)", sig, want) ?: if (dsa.verify(pkey, msg, sig, ctx)) null else "verify (parsed key) rejected it"
             }
         }
     }
@@ -177,7 +276,8 @@ class MlDsaFullVectorsTest {
             val ps = g.str("parameterSet")
             val s = report.set("ACVP", "sigVer FIPS204 ${groupName(g)}")
             val n = g.list("tests").size
-            if (ps != "ML-DSA-44") {
+            val dsa = sets[ps]
+            if (dsa == null) {
                 s.na("$ps not implemented", n)
                 continue
             }
@@ -191,16 +291,16 @@ class MlDsaFullVectorsTest {
                     val sig = t.bytes("signature")
                     val got =
                         when {
-                            g["externalMu"] == true -> MlDsa44.verifyMu(pk, t.bytes("mu"), sig)
-                            g.str("signatureInterface") == "internal" -> MlDsa44.verifyInternal(pk, t.bytes("message"), sig)
-                            else -> MlDsa44.verify(pk, t.bytes("message"), sig, t.bytes("context"))
+                            g["externalMu"] == true -> dsa.verifyMu(pk, t.bytes("mu"), sig)
+                            g.str("signatureInterface") == "internal" -> dsa.verifyInternal(pk, t.bytes("message"), sig)
+                            else -> dsa.verify(pk, t.bytes("message"), sig, t.bytes("context"))
                         }
-                    val key = MlDsa44.PublicKey.fromBytes(pk)
+                    val key = dsa.publicKey(pk)
                     val parsed =
                         when {
-                            g["externalMu"] == true -> MlDsa44.verifyMu(key, t.bytes("mu"), sig)
-                            g.str("signatureInterface") == "internal" -> MlDsa44.verifyInternal(key, t.bytes("message"), sig)
-                            else -> MlDsa44.verify(key, t.bytes("message"), sig, t.bytes("context"))
+                            g["externalMu"] == true -> dsa.verifyMu(key, t.bytes("mu"), sig)
+                            g.str("signatureInterface") == "internal" -> dsa.verifyInternal(key, t.bytes("message"), sig)
+                            else -> dsa.verify(key, t.bytes("message"), sig, t.bytes("context"))
                         }
                     val want = t.bool("testPassed")
                     if (got != want) {
@@ -222,7 +322,9 @@ class MlDsaFullVectorsTest {
 
         fun Map<String, Any?>.id() = "tcId=${int("tcId")} ${str("result")}${strOrNull("comment")?.let { " ($it)" } ?: ""} ${this["flags"] ?: "[]"}"
 
-        for (file in listOf("mldsa_44_sign_seed_test", "mldsa_44_sign_noseed_test")) {
+        for ((name, kind) in sets.keys.flatMap { listOf(it to "sign_seed_test", it to "sign_noseed_test") }) {
+            val dsa = sets.getValue(name)
+            val file = "mldsa_${name.takeLast(2)}_$kind"
             val s = report.set("Wycheproof", file)
             for (g in Corpus.json("${Corpus.WYCHEPROOF}/$file.json").obj().objs("testGroups")) {
                 val pk = g.strOrNull("publicKey")?.let { unhex(it) }
@@ -235,14 +337,14 @@ class MlDsaFullVectorsTest {
                         s.check(t.id()) {
                             val rejected =
                                 rejects {
-                                    val sk = if (g.containsKey("privateSeed")) MlDsa44.keyPairFromSeed(g.bytes("privateSeed")).privateKey else g.bytes("privateKey")
-                                    if (msg != null) MlDsa44.sign(sk, msg, ctx, deterministic = true) else MlDsa44.signMu(sk, mu!!, rnd ?: zeros32)
+                                    val sk = if (g.containsKey("privateSeed")) dsa.keyPairFromSeed(g.bytes("privateSeed")).privateKey else g.bytes("privateKey")
+                                    if (msg != null) dsa.sign(sk, msg, ctx) else dsa.signMu(sk, mu!!, rnd ?: zeros32)
                                 }
                             val rejectedParsed =
                                 rejects {
-                                    val sk = if (g.containsKey("privateSeed")) MlDsa44.keyPairFromSeed(g.bytes("privateSeed")).privateKey else g.bytes("privateKey")
-                                    val key = MlDsa44.PrivateKey.fromBytes(sk)
-                                    if (msg != null) MlDsa44.sign(key, msg, ctx, deterministic = true) else MlDsa44.signMu(key, mu!!, rnd ?: zeros32)
+                                    val sk = if (g.containsKey("privateSeed")) dsa.keyPairFromSeed(g.bytes("privateSeed")).privateKey else g.bytes("privateKey")
+                                    val key = dsa.privateKey(sk)
+                                    if (msg != null) dsa.sign(key, msg, ctx) else dsa.signMu(key, mu!!, rnd ?: zeros32)
                                 }
                             if (!rejected) {
                                 "signing succeeded"
@@ -261,7 +363,7 @@ class MlDsaFullVectorsTest {
                     s.check(t.id()) {
                         val sk =
                             if (g.containsKey("privateSeed")) {
-                                val kp = MlDsa44.keyPairFromSeed(g.bytes("privateSeed"))
+                                val kp = dsa.keyPairFromSeed(g.bytes("privateSeed"))
                                 if (pk != null) diff("public key from seed", kp.publicKey, pk.hex())?.let { return@check it }
                                 kp.privateKey
                             } else {
@@ -271,24 +373,24 @@ class MlDsaFullVectorsTest {
                         val r = rnd ?: zeros32
                         var problem: String? = null
                         if (msg != null) {
-                            val sig = MlDsa44.signInternal(sk, messagePrime(msg, ctx), r)
+                            val sig = dsa.signInternal(sk, messagePrime(msg, ctx), r)
                             problem = diff("signature (msg, ctx)", sig, want)
-                            if (problem == null && rnd == null) problem = diff("sign(deterministic)", MlDsa44.sign(sk, msg, ctx, deterministic = true), want)
-                            if (problem == null && pk != null && !MlDsa44.verify(pk, msg, sig, ctx)) problem = "verify rejected it"
+                            if (problem == null && rnd == null) problem = diff("sign(deterministic)", dsa.sign(sk, msg, ctx), want)
+                            if (problem == null && pk != null && !dsa.verify(pk, msg, sig, ctx)) problem = "verify rejected it"
                         }
                         if (problem == null && mu != null) {
-                            val sig = MlDsa44.signMu(sk, mu, r)
+                            val sig = dsa.signMu(sk, mu, r)
                             problem = diff("signature (mu)", sig, want)
-                            if (problem == null && pk != null && !MlDsa44.verifyMu(pk, mu, sig)) problem = "verifyMu rejected it"
+                            if (problem == null && pk != null && !dsa.verifyMu(pk, mu, sig)) problem = "verifyMu rejected it"
                         }
                         if (problem == null) {
-                            val key = MlDsa44.PrivateKey.fromBytes(sk)
-                            val pkey = pk?.let { MlDsa44.PublicKey.fromBytes(it) }
-                            val sig = if (msg != null) MlDsa44.signInternal(key, messagePrime(msg, ctx), r) else MlDsa44.signMu(key, mu!!, r)
+                            val key = dsa.privateKey(sk)
+                            val pkey = pk?.let { dsa.publicKey(it) }
+                            val sig = if (msg != null) dsa.signInternal(key, messagePrime(msg, ctx), r) else dsa.signMu(key, mu!!, r)
                             problem = diff("signature (parsed key)", sig, want)
-                            if (problem == null && msg != null && rnd == null) problem = diff("sign(deterministic, parsed key)", MlDsa44.sign(key, msg, ctx, deterministic = true), want)
-                            if (problem == null && pkey != null && msg != null && !MlDsa44.verify(pkey, msg, sig, ctx)) problem = "verify (parsed key) rejected it"
-                            if (problem == null && pkey != null && msg == null && !MlDsa44.verifyMu(pkey, mu!!, sig)) problem = "verifyMu (parsed key) rejected it"
+                            if (problem == null && msg != null && rnd == null) problem = diff("sign(deterministic, parsed key)", dsa.sign(key, msg, ctx), want)
+                            if (problem == null && pkey != null && msg != null && !dsa.verify(pkey, msg, sig, ctx)) problem = "verify (parsed key) rejected it"
+                            if (problem == null && pkey != null && msg == null && !dsa.verifyMu(pkey, mu!!, sig)) problem = "verifyMu (parsed key) rejected it"
                         }
                         problem
                     }
@@ -296,22 +398,25 @@ class MlDsaFullVectorsTest {
             }
         }
 
-        val v = report.set("Wycheproof", "mldsa_44_verify_test")
-        for (g in Corpus.json("${Corpus.WYCHEPROOF}/mldsa_44_verify_test.json").obj().objs("testGroups")) {
-            val pk = g.bytes("publicKey")
-            for (t in g.objs("tests")) {
-                v.check(t.id()) {
-                    val ctx = t.strOrNull("ctx")?.let { unhex(it) } ?: ByteArray(0)
-                    val got = MlDsa44.verify(pk, t.bytes("msg"), t.bytes("sig"), ctx)
-                    // A key of the wrong length does not parse; the byte call returns false for it.
-                    val parsed = pk.size == MlDsa44.PUBLIC_KEY_SIZE && MlDsa44.verify(MlDsa44.PublicKey.fromBytes(pk), t.bytes("msg"), t.bytes("sig"), ctx)
-                    val want = t.str("result") == "valid"
-                    if (got != want) {
-                        "verify returned $got"
-                    } else if (parsed != want) {
-                        "verify (parsed key) returned $parsed"
-                    } else {
-                        null
+        for ((name, dsa) in sets) {
+            val file = "mldsa_${name.takeLast(2)}_verify_test"
+            val v = report.set("Wycheproof", file)
+            for (g in Corpus.json("${Corpus.WYCHEPROOF}/$file.json").obj().objs("testGroups")) {
+                val pk = g.bytes("publicKey")
+                for (t in g.objs("tests")) {
+                    v.check(t.id()) {
+                        val ctx = t.strOrNull("ctx")?.let { unhex(it) } ?: ByteArray(0)
+                        val got = dsa.verify(pk, t.bytes("msg"), t.bytes("sig"), ctx)
+                        // A key of the wrong length does not parse; the byte call returns false for it.
+                        val parsed = pk.size == dsa.publicKeySize && dsa.verify(dsa.publicKey(pk), t.bytes("msg"), t.bytes("sig"), ctx)
+                        val want = t.str("result") == "valid"
+                        if (got != want) {
+                            "verify returned $got"
+                        } else if (parsed != want) {
+                            "verify (parsed key) returned $parsed"
+                        } else {
+                            null
+                        }
                     }
                 }
             }
@@ -322,12 +427,19 @@ class MlDsaFullVectorsTest {
     @Test
     fun cctvAccumulated() {
         val report = VectorReport("ML-DSA")
+        val dsa44 = sets.getValue("ML-DSA-44")
+        val dsa87 = sets.getValue("ML-DSA-87")
         val s = report.set("CCTV", "accumulated ML-DSA-44 keygen + sign + verify")
-        s.check("100 iterations") { diff("hash", accumulated(100), "d51148e1f9f4fa1a723a6cf42e25f2a99eb5c1b378b3d2dbbd561b1203beeae4") }
-        s.check("10 000 iterations") { diff("hash", accumulated(10_000), "e7fd21f6a59bcba60d65adc44404bb29a7c00e5d8d3ec06a732c00a306a7d143") }
-        s.check("10 000 iterations, parsed keys") { diff("hash", accumulated(10_000, parsedKeys = true), "e7fd21f6a59bcba60d65adc44404bb29a7c00e5d8d3ec06a732c00a306a7d143") }
+        s.check("100 iterations") { diff("hash", accumulated(dsa44, 100), "d51148e1f9f4fa1a723a6cf42e25f2a99eb5c1b378b3d2dbbd561b1203beeae4") }
+        s.check("10 000 iterations") { diff("hash", accumulated(dsa44, 10_000), "e7fd21f6a59bcba60d65adc44404bb29a7c00e5d8d3ec06a732c00a306a7d143") }
+        s.check("10 000 iterations, parsed keys") { diff("hash", accumulated(dsa44, 10_000, parsedKeys = true), "e7fd21f6a59bcba60d65adc44404bb29a7c00e5d8d3ec06a732c00a306a7d143") }
         s.na("60 000 000 iterations (days of CPU; CCTV's development run)", 1)
-        report.set("CCTV", "accumulated ML-DSA-65, ML-DSA-87").na("parameter set not implemented", 6)
+        val s87 = report.set("CCTV", "accumulated ML-DSA-87 keygen + sign + verify")
+        s87.check("100 iterations") { diff("hash", accumulated(dsa87, 100), "8c3ad714777622b8f21ce31bb35f71394f23bc0fcf3c78ace5d608990f3b061b") }
+        s87.check("10 000 iterations") { diff("hash", accumulated(dsa87, 10_000), "80a8cf39317f7d0be0e24972c51ac152bd2a3e09bc0c32ce29dd82c4e7385e60") }
+        s87.check("10 000 iterations, parsed keys") { diff("hash", accumulated(dsa87, 10_000, parsedKeys = true), "80a8cf39317f7d0be0e24972c51ac152bd2a3e09bc0c32ce29dd82c4e7385e60") }
+        s87.na("60 000 000 iterations (days of CPU; CCTV's development run)", 1)
+        report.set("CCTV", "accumulated ML-DSA-65").na("parameter set not implemented", 3)
 
         val f = report.set("CCTV", "accumulated field operations (every r in Z_q)")
         f.check("mod+-, Power2Round, Decompose/HighBits/LowBits, UseHint") { diff("hash", fieldOperations(), "f930663417278156ab05d940294a77210a809c924d8ab63ec72f4526247602c7") }
@@ -336,6 +448,7 @@ class MlDsaFullVectorsTest {
 
     /** Seeds from one SHAKE128, public keys and deterministic empty-message signatures into another. */
     private fun accumulated(
+        dsa: Dsa,
         n: Int,
         parsedKeys: Boolean = false,
     ): ByteArray {
@@ -343,19 +456,19 @@ class MlDsaFullVectorsTest {
         val acc = Shake.shake128()
         val empty = ByteArray(0)
         repeat(n) { i ->
-            val kp = MlDsa44.keyPairFromSeed(seeds.squeeze(32))
+            val kp = dsa.keyPairFromSeed(seeds.squeeze(32))
             acc.update(kp.publicKey)
             if (parsedKeys) {
-                val sk = MlDsa44.PrivateKey.fromBytes(kp.privateKey)
-                val sig = MlDsa44.sign(sk, empty, empty, deterministic = true)
+                val sk = dsa.privateKey(kp.privateKey)
+                val sig = dsa.sign(sk, empty, empty)
                 sk.wipe()
                 acc.update(sig)
-                check(MlDsa44.verify(MlDsa44.PublicKey.fromBytes(kp.publicKey), empty, sig, empty)) { "iteration $i: own signature rejected" }
+                check(dsa.verify(dsa.publicKey(kp.publicKey), empty, sig, empty)) { "iteration $i: own signature rejected" }
                 return@repeat
             }
-            val sig = MlDsa44.sign(kp.privateKey, empty, empty, deterministic = true)
+            val sig = dsa.sign(kp.privateKey, empty, empty)
             acc.update(sig)
-            check(MlDsa44.verify(kp.publicKey, empty, sig, empty)) { "iteration $i: own signature rejected" }
+            check(dsa.verify(kp.publicKey, empty, sig, empty)) { "iteration $i: own signature rejected" }
         }
         return acc.squeeze(32)
     }
@@ -363,8 +476,8 @@ class MlDsaFullVectorsTest {
     /**
      * For every r in [0, q): r mod+- q, its absolute value, Power2Round's r1 and r0 mod q, then
      * HighBits = UseHint(0, r), UseHint(1, r), LowBits and its absolute value for
-     * gamma2 = (q - 1) / 88 (the library's) and for gamma2 = (q - 1) / 32 (ML-DSA-65/87, which
-     * the library lacks: computed here from FIPS 204 Algorithms 36 and 40), as ASCII lines.
+     * gamma2 = (q - 1) / 88 (ML-DSA-44) and for gamma2 = (q - 1) / 32 (ML-DSA-65/87), as ASCII
+     * lines.
      */
     private fun fieldOperations(): ByteArray {
         val q = MlDsaPoly.Q
@@ -391,6 +504,10 @@ class MlDsaFullVectorsTest {
         val zeros = IntArray(n)
         val d1 = IntArray(n)
         val d0 = IntArray(n)
+        val hi0b = IntArray(n)
+        val hi1b = IntArray(n)
+        val d1b = IntArray(n)
+        val d0b = IntArray(n)
         var base = 0
         while (base < q) {
             val count = minOf(n, q - base)
@@ -399,6 +516,9 @@ class MlDsaFullVectorsTest {
             MlDsaPoly.useHint88(hi0, a, zeros)
             MlDsaPoly.useHint88(hi1, a, ones)
             MlDsaPoly.decompose88(d1, d0, a)
+            MlDsaPoly.useHint32(hi0b, a, zeros)
+            MlDsaPoly.useHint32(hi1b, a, ones)
+            MlDsaPoly.decompose32(d1b, d0b, a)
             for (i in 0 until count) {
                 val r = a[i]
                 val centred = if (r > (q - 1) / 2) r - q else r
@@ -410,29 +530,14 @@ class MlDsaFullVectorsTest {
                 line(hi1[i])
                 line(d0[i])
                 line(abs(d0[i]))
-                val g2 = (q - 1) / 32
-                val (r1, r0) = decompose(r, g2, q)
-                val m = (q - 1) / (2 * g2)
-                line(r1)
-                line(if (r0 > 0) (r1 + 1) % m else (r1 - 1 + m) % m)
-                line(r0)
-                line(abs(r0))
+                line(hi0b[i])
+                line(hi1b[i])
+                line(d0b[i])
+                line(abs(d0b[i]))
             }
             base += n
         }
         acc.update(buf, 0, len)
         return acc.squeeze(32)
-    }
-
-    /** FIPS 204 Algorithm 36, Decompose(r) for [gamma2]: (r1, r0). */
-    private fun decompose(
-        r: Int,
-        gamma2: Int,
-        q: Int,
-    ): Pair<Int, Int> {
-        val alpha = 2 * gamma2
-        var r0 = r % alpha
-        if (r0 > alpha / 2) r0 -= alpha
-        return if (r - r0 == q - 1) 0 to r0 - 1 else (r - r0) / alpha to r0
     }
 }

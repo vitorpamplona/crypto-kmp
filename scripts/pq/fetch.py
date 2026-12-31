@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Downloads the full official test-vector corpus for crypto-kmp's SHA-3/SHAKE, ML-KEM-768
-and -1024, ML-DSA-44, X-Wing, HPKE and HKDF, at pinned commits, and checks every file against
+and -1024, ML-DSA-44 and -87, X-Wing, HPKE and HKDF, at pinned commits, and checks every file against
 scripts/pq/vectors.sha256. `:crypto:fullVectorsTest` runs every applicable case of it.
 
 Usage: python3 -I scripts/pq/fetch.py <dir> [--check]
@@ -59,6 +59,7 @@ GITHUB = [
         "hkdf_sha256_test", "hkdf_sha384_test", "hkdf_sha512_test",
         "hpke_x25519_decrypt_test", "hpke_x25519_encap_test", "hpke_x25519_sequence_test",
         "mldsa_44_sign_noseed_test", "mldsa_44_sign_seed_test", "mldsa_44_verify_test",
+        "mldsa_87_sign_noseed_test", "mldsa_87_sign_seed_test", "mldsa_87_verify_test",
         "mlkem_1024_encaps_test", "mlkem_1024_keygen_seed_test",
         "mlkem_1024_semi_expanded_decaps_test", "mlkem_1024_test",
         "mlkem_768_encaps_test", "mlkem_768_keygen_seed_test",

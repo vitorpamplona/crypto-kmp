@@ -21,6 +21,7 @@
 package com.vitorpamplona.crypto
 
 import com.vitorpamplona.crypto.mldsa.MlDsa44
+import com.vitorpamplona.crypto.mldsa.MlDsa87
 import com.vitorpamplona.crypto.mlkem.MlKem1024
 import com.vitorpamplona.crypto.mlkem.MlKem768
 import com.vitorpamplona.crypto.sha3.sha3256
@@ -112,6 +113,18 @@ class PublicKeyEqualityTest {
         val other = MlDsa44.keyPairFromSeed(ByteArray(MlDsa44.SEED_SIZE)).publicKey
         assertNotEquals(a, MlDsa44.PublicKey.fromBytes(other))
         assertNotEquals(MlDsa44.PrivateKey.fromBytes(pair.privateKey), MlDsa44.PrivateKey.fromBytes(pair.privateKey))
+    }
+
+    @Test
+    fun mlDsa87PublicKeysCompareByEncoding() {
+        val pair = MlDsa87.keyPairFromSeed(ByteArray(MlDsa87.SEED_SIZE) { (it * 3).toByte() })
+        val a = MlDsa87.PublicKey.fromBytes(pair.publicKey)
+        val b = MlDsa87.PublicKey.fromBytes(pair.publicKey.copyOf())
+        assertEquals(a, b)
+        assertEquals(a.hashCode(), b.hashCode())
+        val other = MlDsa87.keyPairFromSeed(ByteArray(MlDsa87.SEED_SIZE)).publicKey
+        assertNotEquals(a, MlDsa87.PublicKey.fromBytes(other))
+        assertNotEquals(MlDsa87.PrivateKey.fromBytes(pair.privateKey), MlDsa87.PrivateKey.fromBytes(pair.privateKey))
     }
 
     @Test

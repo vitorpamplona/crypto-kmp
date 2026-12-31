@@ -21,14 +21,19 @@
 package com.vitorpamplona.crypto.benchmark
 
 import com.vitorpamplona.crypto.mldsa.MlDsa44
+import com.vitorpamplona.crypto.mldsa.MlDsa87
 import com.vitorpamplona.crypto.mlkem.MlKem1024
 import com.vitorpamplona.crypto.mlkem.MlKem768
 import com.vitorpamplona.crypto.xwing.XWing
 import org.bouncycastle.crypto.kems.MLKEMExtractor
 import org.bouncycastle.crypto.kems.MLKEMGenerator
+import org.bouncycastle.crypto.params.MLDSAParameters
+import org.bouncycastle.crypto.params.MLDSAPrivateKeyParameters
 import org.bouncycastle.crypto.params.MLKEMParameters
 import org.bouncycastle.crypto.params.MLKEMPrivateKeyParameters
 import org.bouncycastle.crypto.params.MLKEMPublicKeyParameters
+import org.bouncycastle.crypto.params.ParametersWithContext
+import org.bouncycastle.crypto.signers.MLDSASigner
 import org.bouncycastle.pqc.crypto.xwing.XWingKEMExtractor
 import org.bouncycastle.pqc.crypto.xwing.XWingKEMGenerator
 import org.bouncycastle.pqc.crypto.xwing.XWingPublicKeyParameters
@@ -148,7 +153,7 @@ class PostQuantumJvmTest {
 
         // Deterministic signing gives the same bytes; Bouncy Castle signs so without a SecureRandom.
         val deterministic = MlDsa44.sign(kmp.mlDsa.privateKey, Inputs.message1k, deterministic = true)
-        assertContentEquals(deterministic, bc.mlDsa44SignWith(bc.mlDsaPrivate))
+        assertContentEquals(deterministic, bc.mlDsaSignWith(bc.mlDsaPrivate))
 
         // Hedged: each one's signature verifies in the others.
         val hedged = kmp.mlDsa44Sign()
@@ -161,6 +166,65 @@ class PostQuantumJvmTest {
         }
         assertTrue(kmp.mlDsa44Verify())
         assertTrue(bc.mlDsa44Verify())
+    }
+
+    @Test
+    fun mlDsa87() {
+        assertContentEquals(kmp.mlDsa87KeyGen(), bc.mlDsa87KeyGen())
+        if (jca.hasPostQuantum) assertContentEquals(kmp.mlDsa87KeyGen(), jca.mlDsa87KeyGenFrom(FixedRandom(Inputs.mlDsaSeed)))
+
+        // Deterministic signing gives the same bytes; Bouncy Castle signs so without a SecureRandom.
+        val deterministic = MlDsa87.sign(kmp.mlDsa87.privateKey, Inputs.message1k, deterministic = true)
+        assertContentEquals(deterministic, bc.mlDsaSignWith(bc.mlDsa87Private))
+
+        // Hedged: each one's signature verifies in the others.
+        val hedged = kmp.mlDsa87Sign()
+        assertTrue(bc.mlDsa87VerifyOf(hedged))
+        assertTrue(MlDsa87.verify(kmp.mlDsa87.publicKey, Inputs.message1k, bc.mlDsa87Sign()))
+        if (jca.hasPostQuantum) {
+            assertTrue(jca.mlDsa87VerifyOf(hedged))
+            assertTrue(MlDsa87.verify(kmp.mlDsa87.publicKey, Inputs.message1k, jca.mlDsa87Sign()))
+            assertTrue(jca.mlDsa87Verify())
+        }
+        assertTrue(kmp.mlDsa87Verify())
+        assertTrue(bc.mlDsa87Verify())
+        assertTrue(bc.mlDsa87VerifyOf(kmp.mlDsa87SignPrepared()))
+        assertTrue(kmp.mlDsa87VerifyPrepared())
+    }
+
+    /**
+     * Random keys, messages and contexts, each through crypto-kmp and Bouncy Castle: the same key
+     * pair from a seed, the same deterministic signature, and the same verdict on it with one bit
+     * changed.
+     */
+    @Test
+    fun mlDsa87OnRandomInputs() {
+        val random = Random(87)
+        repeat(300) { i ->
+            val seed = random.nextBytes(32)
+            val message = random.nextBytes(random.nextInt(300))
+            val context = random.nextBytes(random.nextInt(256))
+            val pair = MlDsa87.keyPairFromSeed(seed)
+            val bcPrivate = MLDSAPrivateKeyParameters(MLDSAParameters.ml_dsa_87, seed)
+            assertContentEquals(bcPrivate.publicKey, pair.publicKey, "pk $i")
+            assertContentEquals(bcPrivate.encoded, pair.privateKey, "sk $i")
+
+            val signature = MlDsa87.sign(pair.privateKey, message, context, deterministic = true)
+            val signer = MLDSASigner()
+            signer.init(true, ParametersWithContext(bcPrivate, context))
+            signer.update(message, 0, message.size)
+            assertContentEquals(signer.generateSignature(), signature, "signature $i")
+
+            val at = random.nextInt(signature.size)
+            val changed = signature.copyOf().also { it[at] = (it[at].toInt() xor (1 shl random.nextInt(8))).toByte() }
+            for ((sig, expected) in listOf(signature to true, changed to false)) {
+                val verifier = MLDSASigner()
+                verifier.init(false, ParametersWithContext(bcPrivate.publicKeyParameters, context))
+                verifier.update(message, 0, message.size)
+                assertEquals(expected, verifier.verifySignature(sig), "Bouncy Castle $i, byte $at")
+                assertEquals(expected, MlDsa87.verify(pair.publicKey, message, sig, context), "crypto-kmp $i, byte $at")
+            }
+        }
     }
 
     @Test
