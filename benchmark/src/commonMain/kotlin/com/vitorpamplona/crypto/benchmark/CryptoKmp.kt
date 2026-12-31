@@ -76,10 +76,13 @@ class CryptoKmp {
     lateinit var xWingPublic: ByteArray
     lateinit var xWingCiphertext: ByteArray
     val hpkeXWing = Hpke(HpkeKem.XWING, HpkeKdf.HKDF_SHA256, HpkeAead.AES_128_GCM)
+    val hpkeMlKem1024 = Hpke(HpkeKem.ML_KEM_1024, HpkeKdf.HKDF_SHA384, HpkeAead.AES_256_GCM)
     val hpkeX25519 = Hpke(HpkeKem.DHKEM_X25519_HKDF_SHA256, HpkeKdf.HKDF_SHA256, HpkeAead.AES_128_GCM)
     lateinit var hpkeXWingKeys: Pair<ByteArray, ByteArray>
+    lateinit var hpkeMlKem1024Keys: Pair<ByteArray, ByteArray>
     lateinit var hpkeX25519Keys: Pair<ByteArray, ByteArray>
     lateinit var hpkeXWingSealed: HpkeSealed
+    lateinit var hpkeMlKem1024Sealed: HpkeSealed
     lateinit var hpkeX25519Sealed: HpkeSealed
 
     // The same keys parsed once (crypto-kmp's prepared keys), for the *Prepared rows: the form
@@ -115,8 +118,10 @@ class CryptoKmp {
         xWingPublic = XWing.publicKey(Inputs.xWingSeed)
         xWingCiphertext = XWing.encapsulate(xWingPublic).ciphertext
         hpkeXWingKeys = hpkeXWing.deriveKeyPair(Inputs.hpkeIkm)
+        hpkeMlKem1024Keys = hpkeMlKem1024.deriveKeyPair(Inputs.hpkeIkm)
         hpkeX25519Keys = hpkeX25519.deriveKeyPair(Inputs.hpkeIkm)
         hpkeXWingSealed = hpkeXWing.seal(hpkeXWingKeys.second, Inputs.hpkeInfo, Inputs.aad, Inputs.hpkeMessage)
+        hpkeMlKem1024Sealed = hpkeMlKem1024.seal(hpkeMlKem1024Keys.second, Inputs.hpkeInfo, Inputs.aad, Inputs.hpkeMessage)
         hpkeX25519Sealed = hpkeX25519.seal(hpkeX25519Keys.second, Inputs.hpkeInfo, Inputs.aad, Inputs.hpkeMessage)
 
         mlKemEncapsulationKey = MlKem768.EncapsulationKey.fromBytes(mlKem.encapsulationKey)
@@ -289,6 +294,15 @@ class CryptoKmp {
 
     @Benchmark
     fun hpkeXWingOpen(): ByteArray = hpkeXWing.open(hpkeXWingSealed.enc, hpkeXWingKeys.first, Inputs.hpkeInfo, Inputs.aad, hpkeXWingSealed.ciphertext)
+
+    @Benchmark
+    fun hpkeMlKem1024DeriveKeyPair(): ByteArray = hpkeMlKem1024.deriveKeyPair(Inputs.hpkeIkm).second
+
+    @Benchmark
+    fun hpkeMlKem1024Seal(): ByteArray = hpkeMlKem1024.seal(hpkeMlKem1024Keys.second, Inputs.hpkeInfo, Inputs.aad, Inputs.hpkeMessage).ciphertext
+
+    @Benchmark
+    fun hpkeMlKem1024Open(): ByteArray = hpkeMlKem1024.open(hpkeMlKem1024Sealed.enc, hpkeMlKem1024Keys.first, Inputs.hpkeInfo, Inputs.aad, hpkeMlKem1024Sealed.ciphertext)
 
     @Benchmark
     fun hpkeXWingSealPrepared(): ByteArray = hpkeXWing.seal(hpkeXWingPublicKey, Inputs.hpkeInfo, Inputs.aad, Inputs.hpkeMessage).ciphertext

@@ -24,6 +24,8 @@ import com.vitorpamplona.crypto.aes.AESGCM
 import com.vitorpamplona.crypto.chacha.ChaCha20Poly1305
 import com.vitorpamplona.crypto.curve25519.X25519
 import com.vitorpamplona.crypto.kdf.Hkdf
+import com.vitorpamplona.crypto.mlkem.MlKem1024
+import com.vitorpamplona.crypto.random.RandomInstance
 import com.vitorpamplona.crypto.sha3.shake256
 import com.vitorpamplona.crypto.xwing.XWing
 
@@ -40,6 +42,9 @@ public enum class HpkeKem(
 
     /** X-Wing (MLKEM768-X25519), draft-connolly-cfrg-xwing-kem-06 / draft-ietf-hpke-pq. */
     XWING(XWing.HPKE_KEM_ID, 32, XWing.CIPHERTEXT_SIZE, XWing.PUBLIC_KEY_SIZE, XWing.PRIVATE_KEY_SIZE),
+
+    /** ML-KEM-1024 alone, draft-ietf-hpke-pq. A private key is FIPS 203's 64-byte seed d || z. */
+    ML_KEM_1024(0x0042, 32, MlKem1024.CIPHERTEXT_SIZE, MlKem1024.ENCAPSULATION_KEY_SIZE, MlKem1024.SEED_SIZE),
 }
 
 /** An HPKE KDF (RFC 9180 §7.2). */
@@ -80,9 +85,10 @@ public class HpkeSealed(
  * null for exactly the latter. A DHKEM shared secret that is all zero (a low-order public key)
  * throws, as RFC 9180 §7.1.4 requires.
  *
- * With [HpkeKem.XWING], a key used many times can be parsed once: the overloads that take an
- * [XWing.PublicKey] or an expanded [XWing.PrivateKey] skip the key's parsing or expansion on
- * every message.
+ * With [HpkeKem.XWING] and [HpkeKem.ML_KEM_1024], a key used many times can be parsed once: the
+ * overloads that take an [XWing.PublicKey] or an expanded [XWing.PrivateKey], or an
+ * [MlKem1024.EncapsulationKey] or [MlKem1024.DecapsulationKey], skip the key's parsing or
+ * expansion on every message.
  */
 public class Hpke(
     public val kem: HpkeKem,
@@ -97,15 +103,16 @@ public class Hpke(
     public fun generateKeyPair(): Pair<ByteArray, ByteArray> =
         when (kem) {
             HpkeKem.DHKEM_X25519_HKDF_SHA256 -> X25519.generateKeyPair().let { it.privateKey to it.publicKey }
+            HpkeKem.ML_KEM_1024 -> RandomInstance.bytes(kem.privateKeySize).let { it to publicKey(it) }
             HpkeKem.XWING -> XWing.generateKeyPair().let { it.privateKey to it.publicKey }
         }
 
     /**
      * DeriveKeyPair(ikm): (private key, public key). For DHKEM(X25519) it is RFC 9180 §7.1.3. For
-     * X-Wing it is draft-ietf-hpke-pq's: the 32-byte private seed is
-     * `SHAKE256.LabeledDerive(ikm, "DeriveKeyPair", "", 32)` under the KEM's suite id, that is
-     * `SHAKE256(ikm || "HPKE-v1" || "KEM" || I2OSP(kem_id, 2) || I2OSP(13, 2) || "DeriveKeyPair" || I2OSP(32, 2), 32)`,
-     * and the public key is the one X-Wing expands from that seed.
+     * X-Wing and ML-KEM-1024 it is draft-ietf-hpke-pq's: the private seed of L bytes, 32 and 64, is
+     * `SHAKE256.LabeledDerive(ikm, "DeriveKeyPair", "", L)` under the KEM's suite id, that is
+     * `SHAKE256(ikm || "HPKE-v1" || "KEM" || I2OSP(kem_id, 2) || I2OSP(13, 2) || "DeriveKeyPair" || I2OSP(L, 2), L)`,
+     * and the public key is the one the KEM expands from that seed.
      */
     public fun deriveKeyPair(ikm: ByteArray): Pair<ByteArray, ByteArray> =
         when (kem) {
@@ -116,12 +123,12 @@ public class Hpke(
                 sk to X25519.publicFromPrivate(sk)
             }
 
-            HpkeKem.XWING -> {
+            HpkeKem.ML_KEM_1024, HpkeKem.XWING -> {
                 val label = "DeriveKeyPair".encodeToByteArray()
-                val labeled = ikm + VERSION + kemSuiteId + i2osp(label.size, 2) + label + i2osp(XWing.PRIVATE_KEY_SIZE, 2)
-                val sk = shake256(labeled, XWing.PRIVATE_KEY_SIZE)
+                val labeled = ikm + VERSION + kemSuiteId + i2osp(label.size, 2) + label + i2osp(kem.privateKeySize, 2)
+                val sk = shake256(labeled, kem.privateKeySize)
                 labeled.fill(0)
-                sk to XWing.publicKey(sk)
+                sk to publicKey(sk)
             }
         }
 
@@ -129,6 +136,7 @@ public class Hpke(
     public fun publicKey(privateKey: ByteArray): ByteArray =
         when (kem) {
             HpkeKem.DHKEM_X25519_HKDF_SHA256 -> X25519.publicFromPrivate(privateKey)
+            HpkeKem.ML_KEM_1024 -> MlKem1024.decapsulationKeyFromSeed(privateKey).use { it.encapsulationKey.toByteArray() }
             HpkeKem.XWING -> XWing.publicKey(privateKey)
         }
 
@@ -141,7 +149,7 @@ public class Hpke(
     /**
      * SetupBaseS with a fixed ephemeral: for DHKEM(X25519) [ephemeral] is the ikmE that
      * DeriveKeyPair turns into the ephemeral key, for X-Wing the 64 bytes of encapsulation
-     * randomness. For test vectors; never reuse one.
+     * randomness and for ML-KEM-1024 the 32. For test vectors; never reuse one.
      */
     public fun setupSender(
         recipientPublicKey: ByteArray,
@@ -269,6 +277,78 @@ public class Hpke(
         ciphertext: ByteArray,
     ): ByteArray? = setupReceiver(enc, recipientPrivateKey, info).openOrNull(aad, ciphertext)
 
+    /** SetupBaseS to a parsed ML-KEM-1024 [recipientPublicKey] with fresh randomness: (enc, context). */
+    public fun setupSender(
+        recipientPublicKey: MlKem1024.EncapsulationKey,
+        info: ByteArray,
+    ): Pair<ByteArray, HpkeContext> = setupSender(recipientPublicKey, info, null)
+
+    /**
+     * SetupBaseS to a parsed ML-KEM-1024 [recipientPublicKey], with [ephemeral] the 32 bytes of
+     * encapsulation randomness (or null for fresh ones): the same bytes as the byte-array
+     * [setupSender], without parsing the key again. Throws [IllegalArgumentException] unless
+     * [kem] is [HpkeKem.ML_KEM_1024].
+     */
+    public fun setupSender(
+        recipientPublicKey: MlKem1024.EncapsulationKey,
+        info: ByteArray,
+        ephemeral: ByteArray?,
+    ): Pair<ByteArray, HpkeContext> {
+        require(kem == HpkeKem.ML_KEM_1024) { "an ML-KEM-1024 key needs the ML-KEM-1024 HPKE KEM" }
+        val e = if (ephemeral != null) MlKem1024.encapsulate(recipientPublicKey, ephemeral) else MlKem1024.encapsulate(recipientPublicKey)
+        val ctx = keySchedule(e.sharedSecret, info)
+        e.sharedSecret.fill(0)
+        return e.ciphertext to ctx
+    }
+
+    /**
+     * SetupBaseR(enc, skR, info) with a parsed ML-KEM-1024 [recipientPrivateKey]
+     * ([MlKem1024.decapsulationKeyFromSeed] makes one from HPKE's 64-byte private key): the same
+     * context as the byte-array [setupReceiver], without generating the key again. Throws
+     * [IllegalArgumentException] unless [kem] is [HpkeKem.ML_KEM_1024].
+     */
+    public fun setupReceiver(
+        enc: ByteArray,
+        recipientPrivateKey: MlKem1024.DecapsulationKey,
+        info: ByteArray,
+    ): HpkeContext {
+        require(kem == HpkeKem.ML_KEM_1024) { "an ML-KEM-1024 key needs the ML-KEM-1024 HPKE KEM" }
+        require(enc.size == kem.encSize) { "HPKE enc must be ${kem.encSize} bytes" }
+        val sharedSecret = MlKem1024.decapsulate(recipientPrivateKey, enc)
+        val ctx = keySchedule(sharedSecret, info)
+        sharedSecret.fill(0)
+        return ctx
+    }
+
+    /** Single-shot SealBase to a parsed ML-KEM-1024 [recipientPublicKey]. */
+    public fun seal(
+        recipientPublicKey: MlKem1024.EncapsulationKey,
+        info: ByteArray,
+        aad: ByteArray,
+        plaintext: ByteArray,
+    ): HpkeSealed {
+        val (enc, ctx) = setupSender(recipientPublicKey, info)
+        return HpkeSealed(enc, ctx.seal(aad, plaintext))
+    }
+
+    /** Single-shot OpenBase with a parsed ML-KEM-1024 [recipientPrivateKey]; throws [IllegalArgumentException] when authentication fails. */
+    public fun open(
+        enc: ByteArray,
+        recipientPrivateKey: MlKem1024.DecapsulationKey,
+        info: ByteArray,
+        aad: ByteArray,
+        ciphertext: ByteArray,
+    ): ByteArray = setupReceiver(enc, recipientPrivateKey, info).open(aad, ciphertext)
+
+    /** [open] with a parsed ML-KEM-1024 key, returning null when authentication fails. */
+    public fun openOrNull(
+        enc: ByteArray,
+        recipientPrivateKey: MlKem1024.DecapsulationKey,
+        info: ByteArray,
+        aad: ByteArray,
+        ciphertext: ByteArray,
+    ): ByteArray? = setupReceiver(enc, recipientPrivateKey, info).openOrNull(aad, ciphertext)
+
     private fun encap(
         pkR: ByteArray,
         ephemeral: ByteArray?,
@@ -289,6 +369,11 @@ public class Hpke(
                 }
             }
 
+            HpkeKem.ML_KEM_1024 -> {
+                val e = if (ephemeral != null) MlKem1024.encapsulate(pkR, ephemeral) else MlKem1024.encapsulate(pkR)
+                e.sharedSecret to e.ciphertext
+            }
+
             HpkeKem.XWING -> {
                 val e = if (ephemeral != null) XWing.encapsulate(pkR, ephemeral) else XWing.encapsulate(pkR)
                 e.sharedSecret to e.ciphertext
@@ -307,6 +392,10 @@ public class Hpke(
                 } finally {
                     dh.fill(0)
                 }
+            }
+
+            HpkeKem.ML_KEM_1024 -> {
+                MlKem1024.decapsulationKeyFromSeed(skR).use { MlKem1024.decapsulate(it, enc) }
             }
 
             HpkeKem.XWING -> {

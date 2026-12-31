@@ -27,7 +27,7 @@ anything else) can hash, MAC and encrypt without pulling in a Nostr library.
   (`RandomInstance`, `SecureRandom`), plus `SymmetricCipher` and `equalsConstantTime` at the root.
   The post-quantum objects take keys as bytes and also as prepared keys parsed once
   (`MlKem768.EncapsulationKey` / `DecapsulationKey`, `MlDsa44.PublicKey` / `PrivateKey`,
-  `XWing.PublicKey` / `PrivateKey`, which `Hpke` takes too): each keeps the decoded key and its
+  `XWing.PublicKey` / `PrivateKey`, which `Hpke` takes too, as it does ML-KEM-1024's): each keeps the decoded key and its
   expanded matrix, the byte calls parse one and run the same Kotlin code where no platform
   backend took the bytes first, and the secret ones have
   `wipe()` (`AutoCloseable`); the public ones are equal when their encodings are, the secret

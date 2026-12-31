@@ -64,6 +64,7 @@ class PostQuantumSameOutputTest {
         assertContentEquals(kmp.mlDsa87KeyGen(), bc.mlDsa87KeyGen())
         assertContentEquals(kmp.xWingKeyGen(), bc.xWingKeyGen())
         assertContentEquals(kmp.hpkeXWingDeriveKeyPair(), bc.hpkeXWingDeriveKeyPair())
+        assertContentEquals(kmp.hpkeMlKem1024DeriveKeyPair(), bc.hpkeMlKem1024DeriveKeyPair())
     }
 
     @Test
@@ -103,6 +104,10 @@ class PostQuantumSameOutputTest {
     fun hpke() {
         // Each library opens crypto-kmp's messages (the Open benchmarks) and crypto-kmp opens theirs.
         assertContentEquals(Inputs.hpkeMessage, bc.hpkeXWingOpen())
+        assertContentEquals(Inputs.hpkeMessage, kmp.hpkeMlKem1024Open())
+        assertContentEquals(Inputs.hpkeMessage, bc.hpkeMlKem1024Open())
+        val bcMlKem = bc.seal(bc.hpkeMlKem1024, bc.hpkeMlKem1024Keys)
+        assertContentEquals(Inputs.hpkeMessage, kmp.hpkeMlKem1024.open(bcMlKem[1], kmp.hpkeMlKem1024Keys.first, Inputs.hpkeInfo, Inputs.aad, bcMlKem[0]))
         assertContentEquals(Inputs.hpkeMessage, bc.hpkeX25519Open())
         jca.hpkeXWingOpen()?.let { assertContentEquals(Inputs.hpkeMessage, it) }
         jca.hpkeX25519Open()?.let { assertContentEquals(Inputs.hpkeMessage, it) }

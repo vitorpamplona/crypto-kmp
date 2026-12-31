@@ -21,6 +21,8 @@
 package com.vitorpamplona.crypto.hpke
 
 import com.vitorpamplona.crypto.hexToByteArray
+import com.vitorpamplona.crypto.mlkem.MlKem1024
+import com.vitorpamplona.crypto.pqvectors.HPKE_BASE_ML_KEM_1024_VECTORS
 import com.vitorpamplona.crypto.pqvectors.HPKE_BASE_X25519_VECTORS
 import com.vitorpamplona.crypto.pqvectors.HPKE_BASE_XWING_VECTORS
 import com.vitorpamplona.crypto.pqvectors.HPKE_XWING_HKDF_SHA384_CHACHA_DERIVED
@@ -42,7 +44,7 @@ import kotlin.test.assertTrue
 /**
  * RFC 9180 HPKE, base mode: the RFC's DHKEM(X25519) vectors for every KDF and AEAD pair,
  * Wycheproof's (HKDF-SHA384 included; small-order, malformed and wrong-length enc; sequences),
- * draft-ietf-hpke-pq's X-Wing vector, and the X-Wing suite Marmot's post-quantum Welcome uses
+ * draft-ietf-hpke-pq's X-Wing and ML-KEM-1024 vectors, and the X-Wing suite Marmot's post-quantum Welcome uses
  * (0x647a, HKDF-SHA384, ChaCha20Poly1305).
  */
 class HpkeTest {
@@ -241,6 +243,168 @@ class HpkeTest {
             val length = p[13].toInt()
             assertEquals(p[14], receiver.export(context, length).toHexKey(), "$kdf $aead receiver export")
         }
+    }
+
+    @Test
+    fun hpkePqMlKem1024Vectors() {
+        assertTrue(HPKE_BASE_ML_KEM_1024_VECTORS.isNotEmpty())
+        for (row in HPKE_BASE_ML_KEM_1024_VECTORS) {
+            val p = row.split("|")
+            val kdf = HpkeKdf.entries.first { it.id == p[0].toInt() }
+            val aead = HpkeAead.entries.first { it.id == p[1].toInt() }
+            val hpke = Hpke(HpkeKem.ML_KEM_1024, kdf, aead)
+            val (skR, pkR) = hpke.deriveKeyPair(p[2].hexToByteArray())
+            assertEquals(p[3], skR.toHexKey(), "$kdf $aead skR")
+            assertBytes(p[4], pkR, "$kdf $aead pkR")
+            val info = p[8].hexToByteArray()
+            val (enc, sender) = hpke.setupSender(pkR, info, p[5].hexToByteArray())
+            assertBytes(p[6], enc, "$kdf $aead enc")
+            assertEquals(p[7], MlKem1024.decapsulate(MlKem1024.decapsulationKeyFromSeed(skR), enc).toHexKey(), "$kdf $aead shared secret")
+            val receiver = hpke.setupReceiver(enc, skR, info)
+            val aad = p[9].hexToByteArray()
+            val pt = p[10].hexToByteArray()
+            assertEquals(p[11], sender.seal(aad, pt).toHexKey(), "$kdf $aead ct")
+            assertContentEquals(pt, receiver.open(aad, p[11].hexToByteArray()), "$kdf $aead open")
+            val context = p[12].hexToByteArray()
+            val length = p[13].toInt()
+            assertEquals(p[14], sender.export(context, length).toHexKey(), "$kdf $aead sender export")
+            assertEquals(p[14], receiver.export(context, length).toHexKey(), "$kdf $aead receiver export")
+        }
+    }
+
+    /** draft-ietf-hpke-pq's ML-KEM-1024 vectors through the parsed-key entry points. */
+    @Test
+    fun hpkePqMlKem1024VectorsWithParsedKeys() {
+        for (row in HPKE_BASE_ML_KEM_1024_VECTORS) {
+            val p = row.split("|")
+            val kdf = HpkeKdf.entries.first { it.id == p[0].toInt() }
+            val aead = HpkeAead.entries.first { it.id == p[1].toInt() }
+            val hpke = Hpke(HpkeKem.ML_KEM_1024, kdf, aead)
+            val (skR, pkR) = hpke.deriveKeyPair(p[2].hexToByteArray())
+            val privateKey = MlKem1024.decapsulationKeyFromSeed(skR)
+            val publicKey = MlKem1024.EncapsulationKey.fromBytes(pkR)
+            val info = p[8].hexToByteArray()
+            val (enc, sender) = hpke.setupSender(publicKey, info, p[5].hexToByteArray())
+            assertBytes(p[6], enc, "$kdf $aead enc")
+            val receiver = hpke.setupReceiver(enc, privateKey, info)
+            val aad = p[9].hexToByteArray()
+            val pt = p[10].hexToByteArray()
+            assertEquals(p[11], sender.seal(aad, pt).toHexKey(), "$kdf $aead ct")
+            assertContentEquals(pt, receiver.open(aad, p[11].hexToByteArray()), "$kdf $aead open")
+            assertContentEquals(pt, hpke.open(enc, privateKey, info, aad, p[11].hexToByteArray()), "$kdf $aead single-shot open")
+            val context = p[12].hexToByteArray()
+            val length = p[13].toInt()
+            assertEquals(p[14], receiver.export(context, length).toHexKey(), "$kdf $aead receiver export")
+        }
+    }
+
+    @Test
+    fun mlKem1024ParsedKeysRoundTrip() {
+        val hpke = Hpke(HpkeKem.ML_KEM_1024, HpkeKdf.HKDF_SHA384, HpkeAead.AES_256_GCM)
+        val (sk, pk) = hpke.generateKeyPair()
+        val privateKey = MlKem1024.decapsulationKeyFromSeed(sk)
+        val publicKey = MlKem1024.EncapsulationKey.fromBytes(pk)
+        val info = "info".encodeToByteArray()
+        repeat(10) { i ->
+            val message = byteArrayOf(i.toByte(), 1, 2)
+            val sealed = hpke.seal(publicKey, info, ByteArray(0), message)
+            assertContentEquals(message, hpke.open(sealed.enc, privateKey, info, ByteArray(0), sealed.ciphertext))
+            assertContentEquals(message, hpke.open(sealed.enc, sk, info, ByteArray(0), sealed.ciphertext))
+            val bytesSealed = hpke.seal(pk, info, ByteArray(0), message)
+            assertContentEquals(message, hpke.openOrNull(bytesSealed.enc, privateKey, info, ByteArray(0), bytesSealed.ciphertext))
+            assertNull(hpke.openOrNull(sealed.enc, privateKey, info, byteArrayOf(1), sealed.ciphertext))
+        }
+        assertFailsWith<IllegalArgumentException> { hpke.setupReceiver(ByteArray(1567), privateKey, info) }
+        // Only the ML-KEM-1024 suite takes ML-KEM-1024 keys, and it takes no X-Wing key.
+        val xWing = Hpke(HpkeKem.XWING, HpkeKdf.HKDF_SHA384, HpkeAead.AES_256_GCM)
+        assertFailsWith<IllegalArgumentException> { xWing.seal(publicKey, info, ByteArray(0), byteArrayOf(1)) }
+        assertFailsWith<IllegalArgumentException> { xWing.setupReceiver(ByteArray(1120), privateKey, info) }
+        val (xSk, xPk) = xWing.generateKeyPair()
+        assertFailsWith<IllegalArgumentException> { hpke.seal(XWing.PublicKey.fromBytes(xPk), info, ByteArray(0), byteArrayOf(1)) }
+        assertFailsWith<IllegalArgumentException> { hpke.setupReceiver(ByteArray(1568), XWing.PrivateKey.fromBytes(xSk), info) }
+        privateKey.close()
+        val sealed = hpke.seal(publicKey, info, ByteArray(0), byteArrayOf(1))
+        assertFailsWith<IllegalStateException> { hpke.open(sealed.enc, privateKey, info, ByteArray(0), sealed.ciphertext) }
+    }
+
+    /** Every KDF and AEAD with ML-KEM-1024: several messages in order, exports, and what must not open. */
+    @Test
+    fun mlKem1024EverySuite() {
+        val info = "info".encodeToByteArray()
+        for (kdf in HpkeKdf.entries) {
+            for (aead in HpkeAead.entries) {
+                val hpke = Hpke(HpkeKem.ML_KEM_1024, kdf, aead)
+                val (sk, pk) = hpke.generateKeyPair()
+                assertEquals(HpkeKem.ML_KEM_1024.privateKeySize, sk.size)
+                assertEquals(HpkeKem.ML_KEM_1024.publicKeySize, pk.size)
+                assertContentEquals(pk, hpke.publicKey(sk))
+                val skBefore = sk.copyOf()
+                val pkBefore = pk.copyOf()
+                val (enc, sender) = hpke.setupSender(pk, info)
+                assertEquals(HpkeKem.ML_KEM_1024.encSize, enc.size)
+                val receiver = hpke.setupReceiver(enc, sk, info)
+                assertContentEquals(sender.export(byteArrayOf(1), 40), receiver.export(byteArrayOf(1), 40), "$kdf $aead export")
+                assertContentEquals(skBefore, sk)
+                assertContentEquals(pkBefore, pk)
+                if (aead == HpkeAead.EXPORT_ONLY) {
+                    assertFailsWith<IllegalArgumentException> { sender.seal(ByteArray(0), byteArrayOf(1)) }
+                    continue
+                }
+                val aad = byteArrayOf(9)
+                for (size in listOf(0, 1, 16, 1000)) {
+                    val message = ByteArray(size) { it.toByte() }
+                    assertContentEquals(message, receiver.open(aad, sender.seal(aad, message)), "$kdf $aead $size")
+                }
+                val sealed = hpke.seal(pk, info, aad, byteArrayOf(5))
+                assertContentEquals(byteArrayOf(5), hpke.open(sealed.enc, sk, info, aad, sealed.ciphertext))
+                // Another info, another aad, a changed ciphertext, a changed enc (ML-KEM rejects it
+                // implicitly, so the AEAD key differs) and another key.
+                assertNull(hpke.openOrNull(sealed.enc, sk, byteArrayOf(1), aad, sealed.ciphertext))
+                assertNull(hpke.openOrNull(sealed.enc, sk, info, ByteArray(0), sealed.ciphertext))
+                assertNull(hpke.openOrNull(sealed.enc, sk, info, aad, sealed.ciphertext.copyOf().also { it[0] = (it[0] + 1).toByte() }))
+                assertNull(hpke.openOrNull(sealed.enc.copyOf().also { it[700] = (it[700] + 1).toByte() }, sk, info, aad, sealed.ciphertext))
+                assertNull(hpke.openOrNull(sealed.enc, hpke.generateKeyPair().first, info, aad, sealed.ciphertext))
+                assertFailsWith<IllegalArgumentException> { hpke.open(sealed.enc, sk, info, ByteArray(0), sealed.ciphertext) }
+            }
+        }
+    }
+
+    @Test
+    fun mlKem1024RejectsInvalidKeysAndSizes() {
+        val hpke = Hpke(HpkeKem.ML_KEM_1024, HpkeKdf.HKDF_SHA384, HpkeAead.AES_256_GCM)
+        val (sk, pk) = hpke.generateKeyPair()
+        val info = ByteArray(0)
+        for (size in listOf(0, 1184, 1567, 1569)) {
+            assertFailsWith<IllegalArgumentException> { hpke.setupSender(pk.copyOf(size), info) }
+            assertFailsWith<IllegalArgumentException> { hpke.setupReceiver(ByteArray(size), sk, info) }
+        }
+        // The expanded 3,168-byte decapsulation key is not HPKE's private key.
+        for (size in listOf(0, 32, 63, 65, 3168)) {
+            assertFailsWith<IllegalArgumentException> { hpke.setupReceiver(ByteArray(1568), sk.copyOf(size), info) }
+            assertFailsWith<IllegalArgumentException> { hpke.publicKey(sk.copyOf(size)) }
+        }
+        for (size in listOf(0, 31, 33, 64)) assertFailsWith<IllegalArgumentException> { hpke.setupSender(pk, info, ByteArray(size)) }
+        // FIPS 203 §7.2's modulus check: a coefficient of 0xfff.
+        val invalid = pk.copyOf().also { it.fill(-1, 0, 3) }
+        assertFailsWith<IllegalArgumentException> { hpke.setupSender(invalid, info) }
+        assertFailsWith<IllegalArgumentException> { hpke.seal(invalid, info, info, byteArrayOf(1)) }
+    }
+
+    @Test
+    fun mlKem1024DeriveKeyPairIsDeterministicAndSeedSized() {
+        val hpke = Hpke(HpkeKem.ML_KEM_1024, HpkeKdf.HKDF_SHA384, HpkeAead.AES_256_GCM)
+        val ikm = ByteArray(48) { it.toByte() }
+        val (sk1, pk1) = hpke.deriveKeyPair(ikm)
+        val (sk2, pk2) = hpke.deriveKeyPair(ikm)
+        assertEquals(MlKem1024.SEED_SIZE, sk1.size)
+        assertContentEquals(sk1, sk2)
+        assertContentEquals(pk1, pk2)
+        assertContentEquals(MlKem1024.keyPairFromSeed(sk1).encapsulationKey, pk1)
+        assertContentEquals(ByteArray(48) { it.toByte() }, ikm)
+        // The derivation labels the ikm, and the KEM's id: neither SHAKE256(ikm) nor X-Wing's seed.
+        assertFalse(sk1.contentEquals(shake256(ikm, 64)))
+        val xWing = Hpke(HpkeKem.XWING, HpkeKdf.HKDF_SHA384, HpkeAead.AES_256_GCM)
+        assertFalse(sk1.copyOf(32).contentEquals(xWing.deriveKeyPair(ikm).first))
     }
 
     @Test

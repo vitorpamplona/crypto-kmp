@@ -121,6 +121,12 @@ abstract class CryptoBenchmark(
 
     @Test fun hpkeXWingOpen() = measure { hpkeXWingOpen() }
 
+    @Test fun hpkeMlKem1024DeriveKeyPair() = measure { hpkeMlKem1024DeriveKeyPair() }
+
+    @Test fun hpkeMlKem1024Seal() = measure { hpkeMlKem1024Seal() }
+
+    @Test fun hpkeMlKem1024Open() = measure { hpkeMlKem1024Open() }
+
     @Test fun hpkeX25519Seal() = measure { hpkeX25519Seal() }
 
     @Test fun hpkeX25519Open() = measure { hpkeX25519Open() }
