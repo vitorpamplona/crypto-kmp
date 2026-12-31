@@ -106,6 +106,7 @@ external object NobleSha3 {
 @JsNonModule
 external object NobleMlKem {
     val ml_kem768: dynamic
+    val ml_kem1024: dynamic
 }
 
 @JsModule("@noble/post-quantum/ml-dsa.js")

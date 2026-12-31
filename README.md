@@ -79,6 +79,7 @@ commit it. Version 2.1.1 is on Nostr only; Maven Central has up to 2.1.0 and eve
 | P-256 (secp256r1) ECDH (`P256`) | `ec` | Kotlin | Kotlin | Kotlin | Kotlin |
 | SHA3-256, SHA3-512, SHAKE128, SHAKE256 (FIPS 202; `Shake` for incremental use) | `sha3` | Kotlin | Kotlin | Kotlin | Kotlin |
 | ML-KEM-768 (FIPS 203, `MlKem768`) | `mlkem` | JCA on Java 21+ (encapsulate, decapsulate), else Kotlin, constant-time | Kotlin, constant-time | Kotlin, constant-time | Kotlin, constant-time |
+| ML-KEM-1024 (FIPS 203, `MlKem1024`) | `mlkem` | Kotlin, constant-time | Kotlin, constant-time | Kotlin, constant-time | Kotlin, constant-time |
 | ML-DSA-44 (FIPS 204, pure, hedged or deterministic, `MlDsa44`) | `mldsa` | JCA on Java 21+ (sign; verify of a byte-array key, as a parsed key verifies faster on Kotlin; empty context), Android's Conscrypt (verify), else Kotlin, constant-time | Kotlin, constant-time | Kotlin, constant-time | Kotlin, constant-time |
 | X-Wing (draft-connolly-cfrg-xwing-kem-06, `XWing`) | `xwing` | on the ML-KEM and X25519 above | Kotlin | Kotlin | Kotlin |
 | HPKE base mode (RFC 9180; DHKEM(X25519) or X-Wing, HKDF-SHA256/384/512, AES-GCM, ChaCha20-Poly1305, export-only) | `hpke` | on the above | on the above | on the above | on the above |
@@ -95,7 +96,7 @@ The provider is picked by name and checked against the Kotlin output once, at fi
 ML-KEM-768 and ML-DSA-44 do the same with OpenJDK's own (SunJCE and SUN, in JDK 24+ and the
 21.0.13 backport), 1.2-2x as fast as the Kotlin code from Java 21 (BENCHMARKS.md); key
 generation, an ML-DSA context string and Java 17 (whose 17.0.21 backport is slower) keep the
-Kotlin code.
+Kotlin code, and so does ML-KEM-1024.
 X-Wing's ML-KEM half, and through it HPKE's X-Wing suite, runs on the same. X25519 calls Android's
 Conscrypt (BoringSSL) where the device has it, never OpenJDK's, which is slower than the Kotlin
 ladder. Each operation is checked once, at first use, against the Kotlin code's output for fixed
@@ -226,10 +227,10 @@ targets run all of it in Node.js and in headless Chrome.
 P-256 ECDH runs NIST CAVP's 25 KAS ECC CDH primitive vectors, RFC 5903 §8.1 and Wycheproof's
 355 `ecdh_secp256r1_ecpoint` vectors, every invalid-curve and badly encoded point among them
 rejected, and the JVM checks it against JCA's ECDH on random keys.
-ML-KEM-768 and ML-DSA-44 run a subset of NIST's ACVP vectors (key generation, deterministic
+ML-KEM-768, ML-KEM-1024 and ML-DSA-44 run a subset of NIST's ACVP vectors (key generation, deterministic
 encapsulation, decapsulation with implicit rejection, both key checks; key generation, signing
 through the external, internal and external-mu interfaces, deterministic and hedged, and
-verification) and of Wycheproof's `mlkem_768_*` and `mldsa_44_*` sets (modulus overflows,
+verification) and of Wycheproof's `mlkem_768_*`, `mlkem_1024_*` and `mldsa_44_*` sets (modulus overflows,
 malleable ciphertexts, invalid hint encodings, infinity-norm violations, malformed keys);
 `scripts/pq/generate.py` picks the subset and replaces large expected outputs by their SHA-256.
 X-Wing runs the vectors of draft-connolly-cfrg-xwing-kem-06, HPKE the RFC 9180 base-mode
@@ -239,9 +240,9 @@ Each primitive also has negative tests (tampered tags, bad padding, wrong sizes,
 non-canonical points), and JVM tests compare AES, ChaCha20-Poly1305, X25519, Ed25519, SHA and
 HMAC with JCA on random inputs.
 
-The full official sets for SHA-3, SHAKE, ML-KEM-768, ML-DSA-44, X-Wing, HPKE and HKDF are too
+The full official sets for SHA-3, SHAKE, ML-KEM-768, ML-KEM-1024, ML-DSA-44, X-Wing, HPKE and HKDF are too
 large for `commonTest`, so a separate JVM task runs them from a downloaded corpus: every
-ML-KEM-768 and ML-DSA-44 ACVP group (including the `-tr1` revisions), all their Wycheproof
+ML-KEM-768, ML-KEM-1024 and ML-DSA-44 ACVP group (including the `-tr1` revisions), all their Wycheproof
 cases, NIST CAVP and ACVP SHA-3/SHAKE (Monte Carlo, variable output, large-data tests), the
 Keccak team's KATs, C2SP CCTV (sequence hashes, modulus, strcmp, unlucky sampling, the ML-DSA
 accumulated vectors), Go's accumulated ML-KEM test, the X-Wing draft, RFC 9180 and hpke-pq

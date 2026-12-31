@@ -36,6 +36,7 @@ import com.vitorpamplona.crypto.kdf.Hkdf
 import com.vitorpamplona.crypto.mac.MacInstance
 import com.vitorpamplona.crypto.mldsa.MlDsa44
 import com.vitorpamplona.crypto.mldsa.MlDsaKeyPair
+import com.vitorpamplona.crypto.mlkem.MlKem1024
 import com.vitorpamplona.crypto.mlkem.MlKem768
 import com.vitorpamplona.crypto.mlkem.MlKemKeyPair
 import com.vitorpamplona.crypto.xwing.XWing
@@ -64,6 +65,8 @@ class CryptoKmp {
     // Post-quantum keys and messages, made once from the fixed seeds in Inputs.
     lateinit var mlKem: MlKemKeyPair
     lateinit var mlKemCiphertext: ByteArray
+    lateinit var mlKem1024: MlKemKeyPair
+    lateinit var mlKem1024Ciphertext: ByteArray
     lateinit var mlDsa: MlDsaKeyPair
     lateinit var mlDsaSignature: ByteArray
     lateinit var xWingPublic: ByteArray
@@ -79,6 +82,8 @@ class CryptoKmp {
     // Bouncy Castle's, JCA's and RustCrypto's key objects already have.
     lateinit var mlKemEncapsulationKey: MlKem768.EncapsulationKey
     lateinit var mlKemDecapsulationKey: MlKem768.DecapsulationKey
+    lateinit var mlKem1024EncapsulationKey: MlKem1024.EncapsulationKey
+    lateinit var mlKem1024DecapsulationKey: MlKem1024.DecapsulationKey
     lateinit var mlDsaPrivateKey: MlDsa44.PrivateKey
     lateinit var mlDsaPublicKey: MlDsa44.PublicKey
     lateinit var xWingPublicKey: XWing.PublicKey
@@ -95,6 +100,8 @@ class CryptoKmp {
 
         mlKem = MlKem768.keyPairFromSeed(Inputs.mlKemSeed)
         mlKemCiphertext = MlKem768.encapsulate(mlKem.encapsulationKey).ciphertext
+        mlKem1024 = MlKem1024.keyPairFromSeed(Inputs.mlKemSeed)
+        mlKem1024Ciphertext = MlKem1024.encapsulate(mlKem1024.encapsulationKey).ciphertext
         mlDsa = MlDsa44.keyPairFromSeed(Inputs.mlDsaSeed)
         mlDsaSignature = MlDsa44.sign(mlDsa.privateKey, Inputs.message1k)
         xWingPublic = XWing.publicKey(Inputs.xWingSeed)
@@ -106,6 +113,8 @@ class CryptoKmp {
 
         mlKemEncapsulationKey = MlKem768.EncapsulationKey.fromBytes(mlKem.encapsulationKey)
         mlKemDecapsulationKey = MlKem768.DecapsulationKey.fromBytes(mlKem.decapsulationKey)
+        mlKem1024EncapsulationKey = MlKem1024.EncapsulationKey.fromBytes(mlKem1024.encapsulationKey)
+        mlKem1024DecapsulationKey = MlKem1024.DecapsulationKey.fromBytes(mlKem1024.decapsulationKey)
         mlDsaPrivateKey = MlDsa44.PrivateKey.fromBytes(mlDsa.privateKey)
         mlDsaPublicKey = MlDsa44.PublicKey.fromBytes(mlDsa.publicKey)
         xWingPublicKey = XWing.PublicKey.fromBytes(xWingPublic)
@@ -194,6 +203,21 @@ class CryptoKmp {
 
     @Benchmark
     fun mlKem768DecapsPrepared(): ByteArray = MlKem768.decapsulate(mlKemDecapsulationKey, mlKemCiphertext)
+
+    @Benchmark
+    fun mlKem1024KeyGen(): ByteArray = MlKem1024.keyPairFromSeed(Inputs.mlKemSeed).encapsulationKey
+
+    @Benchmark
+    fun mlKem1024Encaps(): ByteArray = MlKem1024.encapsulate(mlKem1024.encapsulationKey).ciphertext
+
+    @Benchmark
+    fun mlKem1024Decaps(): ByteArray = MlKem1024.decapsulate(mlKem1024.decapsulationKey, mlKem1024Ciphertext)
+
+    @Benchmark
+    fun mlKem1024EncapsPrepared(): ByteArray = MlKem1024.encapsulate(mlKem1024EncapsulationKey).ciphertext
+
+    @Benchmark
+    fun mlKem1024DecapsPrepared(): ByteArray = MlKem1024.decapsulate(mlKem1024DecapsulationKey, mlKem1024Ciphertext)
 
     @Benchmark
     fun mlDsa44KeyGen(): ByteArray = MlDsa44.keyPairFromSeed(Inputs.mlDsaSeed).publicKey

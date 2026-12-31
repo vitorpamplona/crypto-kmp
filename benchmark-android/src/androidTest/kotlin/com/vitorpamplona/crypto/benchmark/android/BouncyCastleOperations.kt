@@ -70,6 +70,8 @@ class BouncyCastleOperations : Operations {
     private val random = SecureRandom()
     val mlKemPrivate = MLKEMPrivateKeyParameters(MLKEMParameters.ml_kem_768, Inputs.mlKemSeed)
     private val mlKemCiphertext = MLKEMGenerator(random).generateEncapsulated(mlKemPrivate.publicKeyParameters).encapsulation
+    val mlKem1024Private = MLKEMPrivateKeyParameters(MLKEMParameters.ml_kem_1024, Inputs.mlKemSeed)
+    private val mlKem1024Ciphertext = MLKEMGenerator(random).generateEncapsulated(mlKem1024Private.publicKeyParameters).encapsulation
     val mlDsaPrivate = MLDSAPrivateKeyParameters(MLDSAParameters.ml_dsa_44, Inputs.mlDsaSeed)
     private val mlDsaSignature = sign(ParametersWithRandom(mlDsaPrivate, random))
     val xWingPrivate = XWingPrivateKeyParameters(Inputs.xWingSeed)
@@ -151,6 +153,12 @@ class BouncyCastleOperations : Operations {
     override fun mlKem768Encaps(): ByteArray = MLKEMGenerator(random).generateEncapsulated(mlKemPrivate.publicKeyParameters).encapsulation
 
     override fun mlKem768Decaps(): ByteArray = MLKEMExtractor(mlKemPrivate).extractSecret(mlKemCiphertext)
+
+    override fun mlKem1024KeyGen(): ByteArray = MLKEMPrivateKeyParameters(MLKEMParameters.ml_kem_1024, Inputs.mlKemSeed).publicKey
+
+    override fun mlKem1024Encaps(): ByteArray = MLKEMGenerator(random).generateEncapsulated(mlKem1024Private.publicKeyParameters).encapsulation
+
+    override fun mlKem1024Decaps(): ByteArray = MLKEMExtractor(mlKem1024Private).extractSecret(mlKem1024Ciphertext)
 
     override fun mlDsa44KeyGen(): ByteArray = MLDSAPrivateKeyParameters(MLDSAParameters.ml_dsa_44, Inputs.mlDsaSeed).publicKey
 

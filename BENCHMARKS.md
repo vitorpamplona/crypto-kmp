@@ -566,6 +566,44 @@ decapsulation as well as from `vecBaseMulAcc` was 10-30% slower on Wasm: Binarye
 inlined it into `vecBaseMulAcc`, and the profile showed its array reads as calls. Decapsulation
 goes through `vecBaseMulAcc` again.
 
+### ML-KEM-1024
+
+Measured separately, on another machine (Apple M4, macOS; JetBrains Runtime 25.0.4.1), so its times
+don't compare with the tables above: µs per operation, 3 warm-up and 5 measured half-second
+iterations, against Bouncy Castle 1.87, JCA (SunJCE), noble 0.8 and node:crypto. As above, JCA and
+node:crypto generate a fresh key pair, and the others derive it from the seed. "Prepared" takes a
+parsed `EncapsulationKey` or `DecapsulationKey`.
+
+| | crypto-kmp | Bouncy Castle | JCA | noble | node:crypto |
+|---|---:|---:|---:|---:|---:|
+| JVM, key pair from seed | 29.1 | 31.1 | 19.8 | — | — |
+| JVM, encapsulate | 31.8 | 33.2 | 15.3 | — | — |
+| JVM, decapsulate | 40.1 | 39.9 | 20.4 | — | — |
+| JVM, encapsulate, prepared | 16.9 | — | — | — | — |
+| JVM, decapsulate, prepared | 24.7 | — | — | — | — |
+| Android phone, key pair from seed | 132 | 190 | — | — | — |
+| Android phone, encapsulate | 133 | 196 | — | — | — |
+| Android phone, decapsulate | 166 | 236 | — | — | — |
+| Kotlin/JS, key pair from seed | 94.7 | — | — | 52.2 | 26.5 |
+| Kotlin/JS, encapsulate | 102 | — | — | 56.2 | 14.6 |
+| Kotlin/JS, decapsulate | 122 | — | — | 68.1 | 20.5 |
+| Kotlin/JS, encapsulate, prepared | 40.1 | — | — | — | — |
+| Kotlin/JS, decapsulate, prepared | 59.3 | — | — | — | — |
+| Kotlin/Wasm, key pair from seed | 56.6 | — | — | — | — |
+| Kotlin/Wasm, encapsulate | 59.9 | — | — | — | — |
+| Kotlin/Wasm, decapsulate | 76.5 | — | — | — | — |
+| Kotlin/Wasm, encapsulate, prepared | 34.4 | — | — | — | — |
+| Kotlin/Wasm, decapsulate, prepared | 49.3 | — | — | — | — |
+
+ML-KEM-1024 is Kotlin on every platform, with no JCA backend yet: on the JVM that is level with
+Bouncy Castle and 1.5-2.1× behind SunJCE. Kotlin/JS is 1.8× behind noble, and Wasm within 1.12× of it.
+ML-KEM-768 runs on the same core now. Before and after that change, on the Kotlin code (JCA off),
+it measured 0.99-1.01× on the JVM, 0.96-1.03× on Kotlin/JS and Wasm, and 0.99-1.00× on the phone.
+
+The phone is a Xiaomi 23122PCD1G (Snapdragon 7s Gen 2, Android 16): medians of `:benchmark-android`
+after Microbenchmark's warm-up. There it takes 0.68-0.70× of Bouncy Castle's time; the
+provider has no ML-KEM that the benchmark can call.
+
 ### Android and Apple: not measured
 
 There is no device here, and Microbenchmark refuses an emulator. `:benchmark-android` has every

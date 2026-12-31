@@ -160,7 +160,7 @@ class PlatformBackendsTest {
     @Test
     fun openJdkRunsFips203sKeyChecksItself() {
         if (!jdkHasPostQuantum) return
-        // So the byte-array calls hand it keys unchecked (MlKem768Backend.checksKeys).
+        // So the byte-array calls hand it keys unchecked (MlKemBackend.checksKeys).
         assertTrue(assertNotNull(JcaMlKem768.forProvider(Security.getProvider("SunJCE"))).checksKeys)
         assertTrue(assertNotNull(JcaMlKem768.forProvider(Broken())).checksKeys)
     }

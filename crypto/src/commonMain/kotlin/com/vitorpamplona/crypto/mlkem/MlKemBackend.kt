@@ -24,17 +24,17 @@ import com.vitorpamplona.crypto.PlatformKey
 import com.vitorpamplona.crypto.useOnce
 
 /**
- * A platform's ML-KEM-768, which [MlKem768] (and X-Wing's ML-KEM half) calls in place of the
- * Kotlin code. Every input is already checked: sizes, FIPS 203's encapsulation-key modulus check
- * and decapsulation-key hash check. Every method returns null when the platform cannot do it
- * (an operation it lacks, a key it would not take, an exception), and the caller then runs the
- * Kotlin code, which gives the same bytes and the same exceptions.
+ * A platform's ML-KEM for one parameter set, which [MlKemCore] (and X-Wing's ML-KEM half) calls
+ * in place of the Kotlin code. Every input is already checked: sizes, FIPS 203's
+ * encapsulation-key modulus check and decapsulation-key hash check. Every method returns null
+ * when the platform cannot do it (an operation it lacks, a key it would not take, an exception),
+ * and the caller then runs the Kotlin code, which gives the same bytes and the same exceptions.
  */
-internal interface MlKem768Backend {
-    /** The 1,184-byte [encapsulationKey], parsed. */
+internal interface MlKemBackend {
+    /** The [encapsulationKey], parsed. */
     fun encapsulationKey(encapsulationKey: ByteArray): PlatformKey?
 
-    /** The 2,400-byte [decapsulationKey], parsed. */
+    /** The [decapsulationKey], parsed. */
     fun decapsulationKey(decapsulationKey: ByteArray): PlatformKey?
 
     /** The decapsulation key the 64-byte [seed] d || z expands to (FIPS 203 KeyGen_internal). */
@@ -49,7 +49,7 @@ internal interface MlKem768Backend {
         randomness: ByteArray,
     ): MlKemEncapsulation?
 
-    /** ML-KEM.Decaps of a 1,088-byte [ciphertext], implicit rejection included. */
+    /** ML-KEM.Decaps of a [ciphertext], implicit rejection included. */
     fun decapsulate(
         key: PlatformKey,
         ciphertext: ByteArray,
@@ -64,17 +64,17 @@ internal interface MlKem768Backend {
     val checksKeys: Boolean get() = false
 }
 
-/** [encapsulate] with a key parsed for this call. Sizes are checked; §7.2 is, unless [MlKem768Backend.checksKeys]. */
-internal fun MlKem768Backend.encapsulate(
+/** [encapsulate] with a key parsed for this call. Sizes are checked; §7.2 is, unless [MlKemBackend.checksKeys]. */
+internal fun MlKemBackend.encapsulate(
     encapsulationKey: ByteArray,
     randomness: ByteArray,
 ): MlKemEncapsulation? = encapsulationKey(encapsulationKey).useOnce { encapsulate(it, randomness) }
 
 /** [decapsulate] with a key parsed for this call and destroyed afterwards. */
-internal fun MlKem768Backend.decapsulate(
+internal fun MlKemBackend.decapsulate(
     decapsulationKey: ByteArray,
     ciphertext: ByteArray,
 ): ByteArray? = decapsulationKey(decapsulationKey).useOnce { decapsulate(it, ciphertext) }
 
 /** JCA's ML-KEM-768 on the JVM where it is present, agrees and is faster; null runs Kotlin. */
-internal expect val platformMlKem768: MlKem768Backend?
+internal expect val platformMlKem768: MlKemBackend?

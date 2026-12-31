@@ -21,6 +21,7 @@
 package com.vitorpamplona.crypto.benchmark
 
 import com.vitorpamplona.crypto.mldsa.MlDsa44
+import com.vitorpamplona.crypto.mlkem.MlKem1024
 import com.vitorpamplona.crypto.mlkem.MlKem768
 import com.vitorpamplona.crypto.xwing.XWing
 import kotlin.js.Promise
@@ -65,6 +66,33 @@ class PostQuantumJsTest {
             same(fresh.sharedSecret, nodeCrypto.decapsulate(node.mlKemPrivate, fresh.ciphertext) as Any)
             val nodeFresh = nodeCrypto.encapsulate(node.mlKemPublic)
             same(MlKem768.decapsulate(kmp.mlKem.decapsulationKey, bytes(nodeFresh.ciphertext)), nodeFresh.sharedKey as Any)
+        }
+    }
+
+    @Test
+    fun mlKem1024() {
+        same(kmp.mlKem1024KeyGen(), noble.mlKem1024KeyGen())
+        if (node.hasPostQuantum) same(kmp.mlKem1024KeyGen(), node.mlKem1024KeyGenFromSeed())
+
+        val m = ByteArray(32) { (it + 9).toByte() }
+        val kmpE = MlKem1024.encapsulate(kmp.mlKem1024.encapsulationKey, m)
+        val nobleE = NobleMlKem.ml_kem1024.encapsulate(noble.mlKem1024.publicKey, uint8(m))
+        same(kmpE.ciphertext, nobleE.cipherText as Any)
+        same(kmpE.sharedSecret, nobleE.sharedSecret as Any)
+
+        val fresh = MlKem1024.encapsulate(kmp.mlKem1024.encapsulationKey)
+        same(fresh.sharedSecret, NobleMlKem.ml_kem1024.decapsulate(uint8(fresh.ciphertext), noble.mlKem1024.secretKey) as Any)
+        val nobleFresh = NobleMlKem.ml_kem1024.encapsulate(noble.mlKem1024.publicKey)
+        same(MlKem1024.decapsulate(kmp.mlKem1024.decapsulationKey, bytes(nobleFresh.cipherText)), nobleFresh.sharedSecret as Any)
+        // Implicit rejection: a changed ciphertext gives the same other secret in every library.
+        val changed = fresh.ciphertext.copyOf().also { it[1500] = (it[1500].toInt() xor 8).toByte() }
+        val rejected = MlKem1024.decapsulate(kmp.mlKem1024.decapsulationKey, changed)
+        same(rejected, NobleMlKem.ml_kem1024.decapsulate(uint8(changed), noble.mlKem1024.secretKey) as Any)
+        if (node.hasPostQuantum) {
+            same(fresh.sharedSecret, nodeCrypto.decapsulate(node.mlKem1024Private, fresh.ciphertext) as Any)
+            same(rejected, nodeCrypto.decapsulate(node.mlKem1024Private, changed) as Any)
+            val nodeFresh = nodeCrypto.encapsulate(node.mlKem1024Public)
+            same(MlKem1024.decapsulate(kmp.mlKem1024.decapsulationKey, bytes(nodeFresh.ciphertext)), nodeFresh.sharedKey as Any)
         }
     }
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Turns the official ML-KEM-768, ML-DSA-44, X-Wing and HPKE test vectors into Kotlin data for commonTest.
+"""Turns the official ML-KEM-768 and -1024, ML-DSA-44, X-Wing and HPKE test vectors into Kotlin data for commonTest.
 
 Usage: python3 -I scripts/pq/generate.py <dir>
 
@@ -8,6 +8,7 @@ Usage: python3 -I scripts/pq/generate.py <dir>
   ML-DSA-sigGen-FIPS204/, ML-DSA-sigVer-FIPS204/   each with internalProjection.json, from NIST's
       https://github.com/usnistgov/ACVP-Server/tree/master/gen-val/json-files (public domain);
   mlkem_768_test.json, mlkem_768_encaps_test.json, mlkem_768_semi_expanded_decaps_test.json,
+  the same three for mlkem_1024,
   mldsa_44_sign_seed_test.json, mldsa_44_sign_noseed_test.json, mldsa_44_verify_test.json from
       https://github.com/C2SP/wycheproof/tree/main/testvectors_v1 (Apache License 2.0);
   xwing-test-vectors.json, the draft-connolly-cfrg-xwing-kem-06 vectors as the x-wing 0.1.1 crate
@@ -87,12 +88,13 @@ def acvp(src, name):
     return load(src, os.path.join(name, "internalProjection.json"))
 
 
-def mlkem_acvp(src, header):
+def mlkem_acvp(src, header, size):
+    name = "ML-KEM-%d" % size
     kg, kgh = acvp(src, "ML-KEM-keyGen-FIPS203")
-    keygen = [[str(t["tcId"]), t["d"], t["z"], h(t["ek"]), h(t["dk"])] for g in groups(kg, "ML-KEM-768") for t in g["tests"]]
+    keygen = [[str(t["tcId"]), t["d"], t["z"], h(t["ek"]), h(t["dk"])] for g in groups(kg, name) for t in g["tests"]]
     ed, edh = acvp(src, "ML-KEM-encapDecap-FIPS203")
     encap, decap, ekcheck, dkcheck = [], [], [], []
-    for g in groups(ed, "ML-KEM-768"):
+    for g in groups(ed, name):
         for t in g["tests"]:
             f = g["function"]
             if f == "encapsulation":
@@ -103,14 +105,14 @@ def mlkem_acvp(src, header):
                 ekcheck.append([str(t["tcId"]), str(t["testPassed"]).lower(), t["ek"]])
             elif f == "decapsulationKeyCheck":
                 dkcheck.append([str(t["tcId"]), str(t["testPassed"]).lower(), t["dk"]])
-    write(header, "AcvpMlKem768.kt", [
-        ("ACVP_MLKEM768_KEYGEN", "tcId|d|z|#sha256(ek)|#sha256(dk)", keygen),
-        ("ACVP_MLKEM768_ENCAP", "tcId|ek|m|#sha256(c)|k", encap[:12]),
-        ("ACVP_MLKEM768_DECAP", "tcId|dk|c|k", decap[:5]),
-        ("ACVP_MLKEM768_EK_CHECK", "tcId|passed|ek", ekcheck[:6]),
-        ("ACVP_MLKEM768_DK_CHECK", "tcId|passed|dk", dkcheck[:6]),
+    write(header, "AcvpMlKem%d.kt" % size, [
+        ("ACVP_MLKEM%d_KEYGEN" % size, "tcId|d|z|#sha256(ek)|#sha256(dk)", keygen),
+        ("ACVP_MLKEM%d_ENCAP" % size, "tcId|ek|m|#sha256(c)|k", encap[:12]),
+        ("ACVP_MLKEM%d_DECAP" % size, "tcId|dk|c|k", decap[:5]),
+        ("ACVP_MLKEM%d_EK_CHECK" % size, "tcId|passed|ek", ekcheck[:6]),
+        ("ACVP_MLKEM%d_DK_CHECK" % size, "tcId|passed|dk", dkcheck[:6]),
     ], ["NIST ACVP-Server gen-val/json-files ML-KEM-keyGen-FIPS203 (sha256 %s)" % kgh,
-        "and ML-KEM-encapDecap-FIPS203 (sha256 %s), internalProjection.json, ML-KEM-768. Public domain." % edh])
+        "and ML-KEM-encapDecap-FIPS203 (sha256 %s), internalProjection.json, %s. Public domain." % (edh, name)])
 
 
 # sigGen 112 (internal interface, deterministic) is the one ACVP vector whose signing reaches
@@ -173,8 +175,8 @@ def flags(t):
     return ",".join(t.get("flags", []))
 
 
-def wycheproof_mlkem(src, header):
-    d, dh = load(src, "mlkem_768_test.json")
+def wycheproof_mlkem(src, header, size):
+    d, dh = load(src, "mlkem_%d_test.json" % size)
     # At most two vectors per kind (result, flags and comment, its trailing number dropped), but
     # every flagged one: the MalleableCiphertext rows each change a different ciphertext byte.
     rows = []
@@ -186,7 +188,7 @@ def wycheproof_mlkem(src, header):
             if seen[key] > 2 and not t.get("flags"):
                 continue
             rows.append([str(t["tcId"]), t["result"], flags(t), t.get("seed", ""), h(t.get("ek", "")) if t.get("ek") else "", t.get("c", ""), t.get("K", "")])
-    e, eh = load(src, "mlkem_768_encaps_test.json")
+    e, eh = load(src, "mlkem_%d_encaps_test.json" % size)
     enc = []
     seen = {}
     for g in e["testGroups"]:
@@ -196,15 +198,15 @@ def wycheproof_mlkem(src, header):
             if seen[key] > 2:
                 continue
             enc.append([str(t["tcId"]), t["result"], flags(t), t.get("ek", ""), t.get("m", ""), h(t.get("c", "")) if t.get("c", "") else "", t.get("K", "")])
-    s, sh = load(src, "mlkem_768_semi_expanded_decaps_test.json")
+    s, sh = load(src, "mlkem_%d_semi_expanded_decaps_test.json" % size)
     dec = [[str(t["tcId"]), t["result"], flags(t), t.get("dk", ""), t.get("c", ""), t.get("K", "")] for g in s["testGroups"] for t in g["tests"]]
-    write(header, "WycheproofMlKem768.kt", [
-        ("WYCHEPROOF_MLKEM768", "tcId|result|flags|seed|#sha256(ek)|c|K", rows),
-        ("WYCHEPROOF_MLKEM768_ENCAPS", "tcId|result|flags|ek|m|#sha256(c)|K", enc),
-        ("WYCHEPROOF_MLKEM768_SEMI_EXPANDED_DECAPS", "tcId|result|flags|dk|c|K", dec),
-    ], ["Project Wycheproof testvectors_v1: mlkem_768_test.json (sha256 %s, subset)," % dh,
-        "mlkem_768_encaps_test.json (sha256 %s, subset)," % eh,
-        "mlkem_768_semi_expanded_decaps_test.json (sha256 %s)." % sh,
+    write(header, "WycheproofMlKem%d.kt" % size, [
+        ("WYCHEPROOF_MLKEM%d" % size, "tcId|result|flags|seed|#sha256(ek)|c|K", rows),
+        ("WYCHEPROOF_MLKEM%d_ENCAPS" % size, "tcId|result|flags|ek|m|#sha256(c)|K", enc),
+        ("WYCHEPROOF_MLKEM%d_SEMI_EXPANDED_DECAPS" % size, "tcId|result|flags|dk|c|K", dec),
+    ], ["Project Wycheproof testvectors_v1: mlkem_%d_test.json (sha256 %s, subset)," % (size, dh),
+        "mlkem_%d_encaps_test.json (sha256 %s, subset)," % (size, eh),
+        "mlkem_%d_semi_expanded_decaps_test.json (sha256 %s)." % (size, sh),
         "Copyright Google LLC and the Wycheproof contributors, Apache License 2.0 (see ../wycheproof/LICENSE)."])
 
 
@@ -343,18 +345,20 @@ def main(src):
     os.makedirs(OUT, exist_ok=True)
     header = open(os.path.join(os.path.dirname(__file__), "..", "..", "spotless", "copyright.kt")).read()
     generators = [
-        (mlkem_acvp, "ML-KEM-keyGen-FIPS203"),
+        (mlkem_acvp, "ML-KEM-keyGen-FIPS203", 768),
+        (mlkem_acvp, "ML-KEM-keyGen-FIPS203", 1024),
         (mldsa_acvp, "ML-DSA-keyGen-FIPS204"),
-        (wycheproof_mlkem, "mlkem_768_test.json"),
+        (wycheproof_mlkem, "mlkem_768_test.json", 768),
+        (wycheproof_mlkem, "mlkem_1024_test.json", 1024),
         (wycheproof_mldsa, "mldsa_44_sign_seed_test.json"),
         (xwing, "xwing-test-vectors.json"),
         (hpke, "hpke-test-vectors.json"),
         (wycheproof_hpke, "hpke_x25519_decrypt_test.json"),
         (hpke_pq, "hpke-pq-test-vectors.json"),
     ]
-    for generate, marker in generators:
+    for generate, marker, *size in generators:
         if os.path.exists(os.path.join(src, marker)):
-            generate(src, header)
+            generate(src, header, *size)
         else:
             print("skipping %s: no %s in %s" % (generate.__name__, marker, src))
 

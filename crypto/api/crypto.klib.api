@@ -468,6 +468,62 @@ final object com.vitorpamplona.crypto.mldsa/MlDsa44 { // com.vitorpamplona.crypt
     }
 }
 
+final object com.vitorpamplona.crypto.mlkem/MlKem1024 { // com.vitorpamplona.crypto.mlkem/MlKem1024|null[0]
+    final const val CIPHERTEXT_SIZE // com.vitorpamplona.crypto.mlkem/MlKem1024.CIPHERTEXT_SIZE|{}CIPHERTEXT_SIZE[0]
+        final fun <get-CIPHERTEXT_SIZE>(): kotlin/Int // com.vitorpamplona.crypto.mlkem/MlKem1024.CIPHERTEXT_SIZE.<get-CIPHERTEXT_SIZE>|<get-CIPHERTEXT_SIZE>(){}[0]
+    final const val DECAPSULATION_KEY_SIZE // com.vitorpamplona.crypto.mlkem/MlKem1024.DECAPSULATION_KEY_SIZE|{}DECAPSULATION_KEY_SIZE[0]
+        final fun <get-DECAPSULATION_KEY_SIZE>(): kotlin/Int // com.vitorpamplona.crypto.mlkem/MlKem1024.DECAPSULATION_KEY_SIZE.<get-DECAPSULATION_KEY_SIZE>|<get-DECAPSULATION_KEY_SIZE>(){}[0]
+    final const val ENCAPSULATION_KEY_SIZE // com.vitorpamplona.crypto.mlkem/MlKem1024.ENCAPSULATION_KEY_SIZE|{}ENCAPSULATION_KEY_SIZE[0]
+        final fun <get-ENCAPSULATION_KEY_SIZE>(): kotlin/Int // com.vitorpamplona.crypto.mlkem/MlKem1024.ENCAPSULATION_KEY_SIZE.<get-ENCAPSULATION_KEY_SIZE>|<get-ENCAPSULATION_KEY_SIZE>(){}[0]
+    final const val ENCAPSULATION_RANDOMNESS_SIZE // com.vitorpamplona.crypto.mlkem/MlKem1024.ENCAPSULATION_RANDOMNESS_SIZE|{}ENCAPSULATION_RANDOMNESS_SIZE[0]
+        final fun <get-ENCAPSULATION_RANDOMNESS_SIZE>(): kotlin/Int // com.vitorpamplona.crypto.mlkem/MlKem1024.ENCAPSULATION_RANDOMNESS_SIZE.<get-ENCAPSULATION_RANDOMNESS_SIZE>|<get-ENCAPSULATION_RANDOMNESS_SIZE>(){}[0]
+    final const val SEED_SIZE // com.vitorpamplona.crypto.mlkem/MlKem1024.SEED_SIZE|{}SEED_SIZE[0]
+        final fun <get-SEED_SIZE>(): kotlin/Int // com.vitorpamplona.crypto.mlkem/MlKem1024.SEED_SIZE.<get-SEED_SIZE>|<get-SEED_SIZE>(){}[0]
+    final const val SHARED_SECRET_SIZE // com.vitorpamplona.crypto.mlkem/MlKem1024.SHARED_SECRET_SIZE|{}SHARED_SECRET_SIZE[0]
+        final fun <get-SHARED_SECRET_SIZE>(): kotlin/Int // com.vitorpamplona.crypto.mlkem/MlKem1024.SHARED_SECRET_SIZE.<get-SHARED_SECRET_SIZE>|<get-SHARED_SECRET_SIZE>(){}[0]
+
+    final fun decapsulate(com.vitorpamplona.crypto.mlkem/MlKem1024.DecapsulationKey, kotlin/ByteArray): kotlin/ByteArray // com.vitorpamplona.crypto.mlkem/MlKem1024.decapsulate|decapsulate(com.vitorpamplona.crypto.mlkem.MlKem1024.DecapsulationKey;kotlin.ByteArray){}[0]
+    final fun decapsulate(kotlin/ByteArray, kotlin/ByteArray): kotlin/ByteArray // com.vitorpamplona.crypto.mlkem/MlKem1024.decapsulate|decapsulate(kotlin.ByteArray;kotlin.ByteArray){}[0]
+    final fun decapsulationKeyFromSeed(kotlin/ByteArray): com.vitorpamplona.crypto.mlkem/MlKem1024.DecapsulationKey // com.vitorpamplona.crypto.mlkem/MlKem1024.decapsulationKeyFromSeed|decapsulationKeyFromSeed(kotlin.ByteArray){}[0]
+    final fun encapsulate(com.vitorpamplona.crypto.mlkem/MlKem1024.EncapsulationKey): com.vitorpamplona.crypto.mlkem/MlKemEncapsulation // com.vitorpamplona.crypto.mlkem/MlKem1024.encapsulate|encapsulate(com.vitorpamplona.crypto.mlkem.MlKem1024.EncapsulationKey){}[0]
+    final fun encapsulate(com.vitorpamplona.crypto.mlkem/MlKem1024.EncapsulationKey, kotlin/ByteArray): com.vitorpamplona.crypto.mlkem/MlKemEncapsulation // com.vitorpamplona.crypto.mlkem/MlKem1024.encapsulate|encapsulate(com.vitorpamplona.crypto.mlkem.MlKem1024.EncapsulationKey;kotlin.ByteArray){}[0]
+    final fun encapsulate(kotlin/ByteArray): com.vitorpamplona.crypto.mlkem/MlKemEncapsulation // com.vitorpamplona.crypto.mlkem/MlKem1024.encapsulate|encapsulate(kotlin.ByteArray){}[0]
+    final fun encapsulate(kotlin/ByteArray, kotlin/ByteArray): com.vitorpamplona.crypto.mlkem/MlKemEncapsulation // com.vitorpamplona.crypto.mlkem/MlKem1024.encapsulate|encapsulate(kotlin.ByteArray;kotlin.ByteArray){}[0]
+    final fun generateKeyPair(): com.vitorpamplona.crypto.mlkem/MlKemKeyPair // com.vitorpamplona.crypto.mlkem/MlKem1024.generateKeyPair|generateKeyPair(){}[0]
+    final fun isValidDecapsulationKey(kotlin/ByteArray): kotlin/Boolean // com.vitorpamplona.crypto.mlkem/MlKem1024.isValidDecapsulationKey|isValidDecapsulationKey(kotlin.ByteArray){}[0]
+    final fun isValidEncapsulationKey(kotlin/ByteArray): kotlin/Boolean // com.vitorpamplona.crypto.mlkem/MlKem1024.isValidEncapsulationKey|isValidEncapsulationKey(kotlin.ByteArray){}[0]
+    final fun keyPairFromSeed(kotlin/ByteArray): com.vitorpamplona.crypto.mlkem/MlKemKeyPair // com.vitorpamplona.crypto.mlkem/MlKem1024.keyPairFromSeed|keyPairFromSeed(kotlin.ByteArray){}[0]
+
+    final class DecapsulationKey : kotlin/AutoCloseable { // com.vitorpamplona.crypto.mlkem/MlKem1024.DecapsulationKey|null[0]
+        final val encapsulationKey // com.vitorpamplona.crypto.mlkem/MlKem1024.DecapsulationKey.encapsulationKey|{}encapsulationKey[0]
+            final fun <get-encapsulationKey>(): com.vitorpamplona.crypto.mlkem/MlKem1024.EncapsulationKey // com.vitorpamplona.crypto.mlkem/MlKem1024.DecapsulationKey.encapsulationKey.<get-encapsulationKey>|<get-encapsulationKey>(){}[0]
+
+        final fun close() // com.vitorpamplona.crypto.mlkem/MlKem1024.DecapsulationKey.close|close(){}[0]
+        final fun toByteArray(): kotlin/ByteArray // com.vitorpamplona.crypto.mlkem/MlKem1024.DecapsulationKey.toByteArray|toByteArray(){}[0]
+        final fun toString(): kotlin/String // com.vitorpamplona.crypto.mlkem/MlKem1024.DecapsulationKey.toString|toString(){}[0]
+        final fun wipe() // com.vitorpamplona.crypto.mlkem/MlKem1024.DecapsulationKey.wipe|wipe(){}[0]
+
+        final object Companion { // com.vitorpamplona.crypto.mlkem/MlKem1024.DecapsulationKey.Companion|null[0]
+            final fun fromBytes(kotlin/ByteArray): com.vitorpamplona.crypto.mlkem/MlKem1024.DecapsulationKey // com.vitorpamplona.crypto.mlkem/MlKem1024.DecapsulationKey.Companion.fromBytes|fromBytes(kotlin.ByteArray){}[0]
+        }
+    }
+
+    final class EncapsulationKey { // com.vitorpamplona.crypto.mlkem/MlKem1024.EncapsulationKey|null[0]
+        final val isValid // com.vitorpamplona.crypto.mlkem/MlKem1024.EncapsulationKey.isValid|{}isValid[0]
+            final fun <get-isValid>(): kotlin/Boolean // com.vitorpamplona.crypto.mlkem/MlKem1024.EncapsulationKey.isValid.<get-isValid>|<get-isValid>(){}[0]
+
+        final fun equals(kotlin/Any?): kotlin/Boolean // com.vitorpamplona.crypto.mlkem/MlKem1024.EncapsulationKey.equals|equals(kotlin.Any?){}[0]
+        final fun hash(): kotlin/ByteArray // com.vitorpamplona.crypto.mlkem/MlKem1024.EncapsulationKey.hash|hash(){}[0]
+        final fun hashCode(): kotlin/Int // com.vitorpamplona.crypto.mlkem/MlKem1024.EncapsulationKey.hashCode|hashCode(){}[0]
+        final fun toByteArray(): kotlin/ByteArray // com.vitorpamplona.crypto.mlkem/MlKem1024.EncapsulationKey.toByteArray|toByteArray(){}[0]
+        final fun toString(): kotlin/String // com.vitorpamplona.crypto.mlkem/MlKem1024.EncapsulationKey.toString|toString(){}[0]
+
+        final object Companion { // com.vitorpamplona.crypto.mlkem/MlKem1024.EncapsulationKey.Companion|null[0]
+            final fun fromBytes(kotlin/ByteArray): com.vitorpamplona.crypto.mlkem/MlKem1024.EncapsulationKey // com.vitorpamplona.crypto.mlkem/MlKem1024.EncapsulationKey.Companion.fromBytes|fromBytes(kotlin.ByteArray){}[0]
+        }
+    }
+}
+
 final object com.vitorpamplona.crypto.mlkem/MlKem768 { // com.vitorpamplona.crypto.mlkem/MlKem768|null[0]
     final const val CIPHERTEXT_SIZE // com.vitorpamplona.crypto.mlkem/MlKem768.CIPHERTEXT_SIZE|{}CIPHERTEXT_SIZE[0]
         final fun <get-CIPHERTEXT_SIZE>(): kotlin/Int // com.vitorpamplona.crypto.mlkem/MlKem768.CIPHERTEXT_SIZE.<get-CIPHERTEXT_SIZE>|<get-CIPHERTEXT_SIZE>(){}[0]

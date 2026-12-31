@@ -34,6 +34,7 @@ import com.vitorpamplona.crypto.hpke.HpkeKem
 import com.vitorpamplona.crypto.kdf.Hkdf
 import com.vitorpamplona.crypto.mac.MacInstance
 import com.vitorpamplona.crypto.mldsa.MlDsa44
+import com.vitorpamplona.crypto.mlkem.MlKem1024
 import com.vitorpamplona.crypto.mlkem.MlKem768
 import com.vitorpamplona.crypto.xwing.XWing
 import com.vitorpamplona.crypto.sha2.sha256 as sha256Of
@@ -50,6 +51,8 @@ class CryptoKmpOperations : Operations {
 
     val mlKem = MlKem768.keyPairFromSeed(Inputs.mlKemSeed)
     val mlKemCiphertext: ByteArray = MlKem768.encapsulate(mlKem.encapsulationKey).ciphertext
+    val mlKem1024 = MlKem1024.keyPairFromSeed(Inputs.mlKemSeed)
+    val mlKem1024Ciphertext: ByteArray = MlKem1024.encapsulate(mlKem1024.encapsulationKey).ciphertext
     val mlDsa = MlDsa44.keyPairFromSeed(Inputs.mlDsaSeed)
     private val mlDsaSignature = MlDsa44.sign(mlDsa.privateKey, Inputs.message1k)
     val xWingPublic = XWing.publicKey(Inputs.xWingSeed)
@@ -111,6 +114,12 @@ class CryptoKmpOperations : Operations {
     override fun mlKem768Encaps() = MlKem768.encapsulate(mlKem.encapsulationKey).ciphertext
 
     override fun mlKem768Decaps() = MlKem768.decapsulate(mlKem.decapsulationKey, mlKemCiphertext)
+
+    override fun mlKem1024KeyGen() = MlKem1024.keyPairFromSeed(Inputs.mlKemSeed).encapsulationKey
+
+    override fun mlKem1024Encaps() = MlKem1024.encapsulate(mlKem1024.encapsulationKey).ciphertext
+
+    override fun mlKem1024Decaps() = MlKem1024.decapsulate(mlKem1024.decapsulationKey, mlKem1024Ciphertext)
 
     override fun mlDsa44KeyGen() = MlDsa44.keyPairFromSeed(Inputs.mlDsaSeed).publicKey
 

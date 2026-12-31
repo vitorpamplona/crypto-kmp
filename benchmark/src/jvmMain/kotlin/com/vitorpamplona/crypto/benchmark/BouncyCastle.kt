@@ -88,6 +88,9 @@ class BouncyCastle {
     val mlKemPrivate = MLKEMPrivateKeyParameters(MLKEMParameters.ml_kem_768, Inputs.mlKemSeed)
     val mlKemPublic: MLKEMPublicKeyParameters = mlKemPrivate.publicKeyParameters
     private lateinit var mlKemCiphertext: ByteArray
+    val mlKem1024Private = MLKEMPrivateKeyParameters(MLKEMParameters.ml_kem_1024, Inputs.mlKemSeed)
+    val mlKem1024Public: MLKEMPublicKeyParameters = mlKem1024Private.publicKeyParameters
+    private lateinit var mlKem1024Ciphertext: ByteArray
     val mlDsaPrivate = MLDSAPrivateKeyParameters(MLDSAParameters.ml_dsa_44, Inputs.mlDsaSeed)
     val mlDsaPublic: MLDSAPublicKeyParameters = mlDsaPrivate.publicKeyParameters
     private lateinit var mlDsaSignature: ByteArray
@@ -106,6 +109,7 @@ class BouncyCastle {
         Ed25519.generatePublicKey(Inputs.ed25519Seed, 0, ed25519Public, 0)
         ed25519Signature = ed25519Sign()
         mlKemCiphertext = mlKem768Encaps()
+        mlKem1024Ciphertext = mlKem1024Encaps()
         mlDsaSignature = mlDsa44Sign()
         xWingCiphertext = xWingEncaps()
         hpkeXWingKeys = hpkeXWing.deriveKeyPair(Inputs.hpkeIkm)
@@ -204,6 +208,15 @@ class BouncyCastle {
 
     @Benchmark
     fun mlKem768Decaps(): ByteArray = MLKEMExtractor(mlKemPrivate).extractSecret(mlKemCiphertext)
+
+    @Benchmark
+    fun mlKem1024KeyGen(): ByteArray = MLKEMPrivateKeyParameters(MLKEMParameters.ml_kem_1024, Inputs.mlKemSeed).publicKey
+
+    @Benchmark
+    fun mlKem1024Encaps(): ByteArray = MLKEMGenerator(random).generateEncapsulated(mlKem1024Public).encapsulation
+
+    @Benchmark
+    fun mlKem1024Decaps(): ByteArray = MLKEMExtractor(mlKem1024Private).extractSecret(mlKem1024Ciphertext)
 
     @Benchmark
     fun mlDsa44KeyGen(): ByteArray = MLDSAPrivateKeyParameters(MLDSAParameters.ml_dsa_44, Inputs.mlDsaSeed).publicKey

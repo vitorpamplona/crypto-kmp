@@ -87,6 +87,12 @@ abstract class CryptoBenchmark(
 
     @Test fun mlKem768Decaps() = measure { mlKem768Decaps() }
 
+    @Test fun mlKem1024KeyGen() = measure { mlKem1024KeyGen() }
+
+    @Test fun mlKem1024Encaps() = measure { mlKem1024Encaps() }
+
+    @Test fun mlKem1024Decaps() = measure { mlKem1024Decaps() }
+
     @Test fun mlDsa44KeyGen() = measure { mlDsa44KeyGen() }
 
     @Test fun mlDsa44Sign() = measure { mlDsa44Sign() }

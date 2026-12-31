@@ -292,6 +292,62 @@ internal object MlKemPoly {
         }
     }
 
+    /** Compress_5 (dv for ML-KEM-1024) into 160 bytes. */
+    fun compress5(
+        out: ByteArray,
+        off: Int,
+        a: IntArray,
+    ) {
+        for (j in 0 until N / 8) {
+            val t0 = compress5(a[8 * j])
+            val t1 = compress5(a[8 * j + 1])
+            val t2 = compress5(a[8 * j + 2])
+            val t3 = compress5(a[8 * j + 3])
+            val t4 = compress5(a[8 * j + 4])
+            val t5 = compress5(a[8 * j + 5])
+            val t6 = compress5(a[8 * j + 6])
+            val t7 = compress5(a[8 * j + 7])
+            val o = off + 5 * j
+            out[o] = (t0 or (t1 shl 5)).toByte()
+            out[o + 1] = ((t1 ushr 3) or (t2 shl 2) or (t3 shl 7)).toByte()
+            out[o + 2] = ((t3 ushr 1) or (t4 shl 4)).toByte()
+            out[o + 3] = ((t4 ushr 4) or (t5 shl 1) or (t6 shl 6)).toByte()
+            out[o + 4] = ((t6 ushr 2) or (t7 shl 3)).toByte()
+        }
+    }
+
+    /** Compress_5 of one coefficient: ((x << 5) + q/2) / q mod 32, by multiplication. */
+    private fun compress5(x: Int): Int {
+        var d0 = csubToPositive(x)
+        d0 = d0 shl 5
+        d0 += 1664
+        d0 *= 40318 // wraps mod 2^32; the bits kept below survive the wrap
+        return d0 ushr 27
+    }
+
+    fun decompress5(
+        r: IntArray,
+        a: ByteArray,
+        off: Int,
+    ) {
+        for (j in 0 until N / 8) {
+            val o = off + 5 * j
+            val b0 = a[o].toInt() and 0xFF
+            val b1 = a[o + 1].toInt() and 0xFF
+            val b2 = a[o + 2].toInt() and 0xFF
+            val b3 = a[o + 3].toInt() and 0xFF
+            val b4 = a[o + 4].toInt() and 0xFF
+            r[8 * j] = ((b0 and 31) * Q + 16) ushr 5
+            r[8 * j + 1] = ((((b0 ushr 5) or (b1 shl 3)) and 31) * Q + 16) ushr 5
+            r[8 * j + 2] = (((b1 ushr 2) and 31) * Q + 16) ushr 5
+            r[8 * j + 3] = ((((b1 ushr 7) or (b2 shl 1)) and 31) * Q + 16) ushr 5
+            r[8 * j + 4] = ((((b2 ushr 4) or (b3 shl 4)) and 31) * Q + 16) ushr 5
+            r[8 * j + 5] = (((b3 ushr 1) and 31) * Q + 16) ushr 5
+            r[8 * j + 6] = ((((b3 ushr 6) or (b4 shl 2)) and 31) * Q + 16) ushr 5
+            r[8 * j + 7] = ((b4 ushr 3) * Q + 16) ushr 5
+        }
+    }
+
     /** Compress_10 (du for ML-KEM-768) into 320 bytes. */
     fun compress10(
         out: ByteArray,
@@ -341,6 +397,82 @@ internal object MlKemPoly {
             r[4 * j + 1] = (t1 * Q + 512) ushr 10
             r[4 * j + 2] = (t2 * Q + 512) ushr 10
             r[4 * j + 3] = (t3 * Q + 512) ushr 10
+        }
+    }
+
+    /** Compress_11 (du for ML-KEM-1024) into 352 bytes. */
+    fun compress11(
+        out: ByteArray,
+        off: Int,
+        a: IntArray,
+    ) {
+        for (j in 0 until N / 8) {
+            val t0 = compress11(a[8 * j])
+            val t1 = compress11(a[8 * j + 1])
+            val t2 = compress11(a[8 * j + 2])
+            val t3 = compress11(a[8 * j + 3])
+            val t4 = compress11(a[8 * j + 4])
+            val t5 = compress11(a[8 * j + 5])
+            val t6 = compress11(a[8 * j + 6])
+            val t7 = compress11(a[8 * j + 7])
+            val o = off + 11 * j
+            out[o] = t0.toByte()
+            out[o + 1] = ((t0 ushr 8) or (t1 shl 3)).toByte()
+            out[o + 2] = ((t1 ushr 5) or (t2 shl 6)).toByte()
+            out[o + 3] = (t2 ushr 2).toByte()
+            out[o + 4] = ((t2 ushr 10) or (t3 shl 1)).toByte()
+            out[o + 5] = ((t3 ushr 7) or (t4 shl 4)).toByte()
+            out[o + 6] = ((t4 ushr 4) or (t5 shl 7)).toByte()
+            out[o + 7] = (t5 ushr 1).toByte()
+            out[o + 8] = ((t5 ushr 9) or (t6 shl 2)).toByte()
+            out[o + 9] = ((t6 ushr 6) or (t7 shl 5)).toByte()
+            out[o + 10] = (t7 ushr 3).toByte()
+        }
+    }
+
+    /** Compress_11 of one coefficient: ((x << 11) + q/2) / q mod 2048. */
+    private fun compress11(x: Int): Int {
+        val u = csubToPositive(x)
+        // As compress10: d0 < 2^23 and 1290168 < 2^21, so the product is non-negative. (The
+        // reference multiplies by 645084 and shifts by 31: the same quotient.)
+        val d0 = (u shl 11) + 1664
+        return mulHi(d0, 1290168) and 0x7FF
+    }
+
+    fun decompress11(
+        r: IntArray,
+        a: ByteArray,
+        off: Int,
+    ) {
+        for (j in 0 until N / 8) {
+            val o = off + 11 * j
+            val b0 = a[o].toInt() and 0xFF
+            val b1 = a[o + 1].toInt() and 0xFF
+            val b2 = a[o + 2].toInt() and 0xFF
+            val b3 = a[o + 3].toInt() and 0xFF
+            val b4 = a[o + 4].toInt() and 0xFF
+            val b5 = a[o + 5].toInt() and 0xFF
+            val b6 = a[o + 6].toInt() and 0xFF
+            val b7 = a[o + 7].toInt() and 0xFF
+            val b8 = a[o + 8].toInt() and 0xFF
+            val b9 = a[o + 9].toInt() and 0xFF
+            val b10 = a[o + 10].toInt() and 0xFF
+            val t0 = (b0 or (b1 shl 8)) and 0x7FF
+            val t1 = ((b1 ushr 3) or (b2 shl 5)) and 0x7FF
+            val t2 = ((b2 ushr 6) or (b3 shl 2) or (b4 shl 10)) and 0x7FF
+            val t3 = ((b4 ushr 1) or (b5 shl 7)) and 0x7FF
+            val t4 = ((b5 ushr 4) or (b6 shl 4)) and 0x7FF
+            val t5 = ((b6 ushr 7) or (b7 shl 1) or (b8 shl 9)) and 0x7FF
+            val t6 = ((b8 ushr 2) or (b9 shl 6)) and 0x7FF
+            val t7 = ((b9 ushr 5) or (b10 shl 3)) and 0x7FF
+            r[8 * j] = (t0 * Q + 1024) ushr 11
+            r[8 * j + 1] = (t1 * Q + 1024) ushr 11
+            r[8 * j + 2] = (t2 * Q + 1024) ushr 11
+            r[8 * j + 3] = (t3 * Q + 1024) ushr 11
+            r[8 * j + 4] = (t4 * Q + 1024) ushr 11
+            r[8 * j + 5] = (t5 * Q + 1024) ushr 11
+            r[8 * j + 6] = (t6 * Q + 1024) ushr 11
+            r[8 * j + 7] = (t7 * Q + 1024) ushr 11
         }
     }
 
@@ -414,7 +546,7 @@ internal object MlKemPoly {
         y: Int,
     ): Unit = sampleNtt(r, rho, x, y, ByteArray(XOF_BLOCK_BYTES))
 
-    /** [sampleNtt] reading through the caller's [XOF_BLOCK_BYTES]-byte [buf], so A's nine polynomials allocate it once. */
+    /** [sampleNtt] reading through the caller's [XOF_BLOCK_BYTES]-byte [buf], so A's k * k polynomials allocate it once. */
     fun sampleNtt(
         r: IntArray,
         rho: ByteArray,

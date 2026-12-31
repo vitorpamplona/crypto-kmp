@@ -71,6 +71,12 @@ interface Operations {
 
     fun mlKem768Decaps(): ByteArray? = null
 
+    fun mlKem1024KeyGen(): ByteArray? = null
+
+    fun mlKem1024Encaps(): ByteArray? = null
+
+    fun mlKem1024Decaps(): ByteArray? = null
+
     fun mlDsa44KeyGen(): ByteArray? = null
 
     fun mlDsa44Sign(): ByteArray? = null

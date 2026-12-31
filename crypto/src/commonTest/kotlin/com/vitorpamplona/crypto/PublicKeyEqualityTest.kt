@@ -21,6 +21,7 @@
 package com.vitorpamplona.crypto
 
 import com.vitorpamplona.crypto.mldsa.MlDsa44
+import com.vitorpamplona.crypto.mlkem.MlKem1024
 import com.vitorpamplona.crypto.mlkem.MlKem768
 import com.vitorpamplona.crypto.sha3.sha3256
 import com.vitorpamplona.crypto.xwing.XWing
@@ -58,6 +59,28 @@ class PublicKeyEqualityTest {
         assertContentEquals(pair.decapsulationKey.copyOfRange(2336, 2368), embedded.hash())
         // Secret keys are equal only to themselves.
         assertNotEquals(MlKem768.DecapsulationKey.fromBytes(pair.decapsulationKey), MlKem768.DecapsulationKey.fromBytes(pair.decapsulationKey))
+        assertEquals(generated, generated)
+    }
+
+    @Test
+    fun mlKem1024EncapsulationKeysCompareByEncoding() {
+        val pair = MlKem1024.keyPairFromSeed(kemSeed)
+        val parsed = MlKem1024.EncapsulationKey.fromBytes(pair.encapsulationKey)
+        val generated = MlKem1024.decapsulationKeyFromSeed(kemSeed)
+        val embedded = MlKem1024.DecapsulationKey.fromBytes(pair.decapsulationKey).encapsulationKey
+        assertEquals(parsed, generated.encapsulationKey)
+        assertEquals(parsed, embedded)
+        assertEquals(parsed.hashCode(), embedded.hashCode())
+        val other = MlKem1024.keyPairFromSeed(ByteArray(MlKem1024.SEED_SIZE)).encapsulationKey
+        assertNotEquals(parsed, MlKem1024.EncapsulationKey.fromBytes(other))
+        assertFalse(parsed.equals(pair.encapsulationKey))
+        // Never equal to a key of the other parameter set, not even one from the same seed.
+        assertFalse(parsed.equals(MlKem768.decapsulationKeyFromSeed(kemSeed).encapsulationKey))
+        // H(ek) is SHA3-256 of the encoding, the 32 bytes after ek in the decapsulation key.
+        assertContentEquals(sha3256(pair.encapsulationKey), parsed.hash())
+        assertContentEquals(pair.decapsulationKey.copyOfRange(3104, 3136), embedded.hash())
+        // Secret keys are equal only to themselves.
+        assertNotEquals(MlKem1024.DecapsulationKey.fromBytes(pair.decapsulationKey), MlKem1024.DecapsulationKey.fromBytes(pair.decapsulationKey))
         assertEquals(generated, generated)
     }
 

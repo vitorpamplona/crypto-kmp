@@ -341,6 +341,54 @@ public final class com/vitorpamplona/crypto/mldsa/MlDsaKeyPair {
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class com/vitorpamplona/crypto/mlkem/MlKem1024 {
+	public static final field CIPHERTEXT_SIZE I
+	public static final field DECAPSULATION_KEY_SIZE I
+	public static final field ENCAPSULATION_KEY_SIZE I
+	public static final field ENCAPSULATION_RANDOMNESS_SIZE I
+	public static final field INSTANCE Lcom/vitorpamplona/crypto/mlkem/MlKem1024;
+	public static final field SEED_SIZE I
+	public static final field SHARED_SECRET_SIZE I
+	public final fun decapsulate (Lcom/vitorpamplona/crypto/mlkem/MlKem1024$DecapsulationKey;[B)[B
+	public final fun decapsulate ([B[B)[B
+	public final fun decapsulationKeyFromSeed ([B)Lcom/vitorpamplona/crypto/mlkem/MlKem1024$DecapsulationKey;
+	public final fun encapsulate (Lcom/vitorpamplona/crypto/mlkem/MlKem1024$EncapsulationKey;)Lcom/vitorpamplona/crypto/mlkem/MlKemEncapsulation;
+	public final fun encapsulate (Lcom/vitorpamplona/crypto/mlkem/MlKem1024$EncapsulationKey;[B)Lcom/vitorpamplona/crypto/mlkem/MlKemEncapsulation;
+	public final fun encapsulate ([B)Lcom/vitorpamplona/crypto/mlkem/MlKemEncapsulation;
+	public final fun encapsulate ([B[B)Lcom/vitorpamplona/crypto/mlkem/MlKemEncapsulation;
+	public final fun generateKeyPair ()Lcom/vitorpamplona/crypto/mlkem/MlKemKeyPair;
+	public final fun isValidDecapsulationKey ([B)Z
+	public final fun isValidEncapsulationKey ([B)Z
+	public final fun keyPairFromSeed ([B)Lcom/vitorpamplona/crypto/mlkem/MlKemKeyPair;
+}
+
+public final class com/vitorpamplona/crypto/mlkem/MlKem1024$DecapsulationKey : java/lang/AutoCloseable {
+	public static final field Companion Lcom/vitorpamplona/crypto/mlkem/MlKem1024$DecapsulationKey$Companion;
+	public fun close ()V
+	public final fun getEncapsulationKey ()Lcom/vitorpamplona/crypto/mlkem/MlKem1024$EncapsulationKey;
+	public final fun toByteArray ()[B
+	public fun toString ()Ljava/lang/String;
+	public final fun wipe ()V
+}
+
+public final class com/vitorpamplona/crypto/mlkem/MlKem1024$DecapsulationKey$Companion {
+	public final fun fromBytes ([B)Lcom/vitorpamplona/crypto/mlkem/MlKem1024$DecapsulationKey;
+}
+
+public final class com/vitorpamplona/crypto/mlkem/MlKem1024$EncapsulationKey {
+	public static final field Companion Lcom/vitorpamplona/crypto/mlkem/MlKem1024$EncapsulationKey$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun hash ()[B
+	public fun hashCode ()I
+	public final fun isValid ()Z
+	public final fun toByteArray ()[B
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/vitorpamplona/crypto/mlkem/MlKem1024$EncapsulationKey$Companion {
+	public final fun fromBytes ([B)Lcom/vitorpamplona/crypto/mlkem/MlKem1024$EncapsulationKey;
+}
+
 public final class com/vitorpamplona/crypto/mlkem/MlKem768 {
 	public static final field CIPHERTEXT_SIZE I
 	public static final field DECAPSULATION_KEY_SIZE I

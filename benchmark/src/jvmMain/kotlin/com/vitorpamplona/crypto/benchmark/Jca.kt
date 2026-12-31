@@ -79,6 +79,9 @@ class Jca {
     lateinit var mlKemPublic: PublicKey
     lateinit var mlKemPrivate: PrivateKey
     lateinit var mlKemCiphertext: ByteArray
+    lateinit var mlKem1024Public: PublicKey
+    lateinit var mlKem1024Private: PrivateKey
+    lateinit var mlKem1024Ciphertext: ByteArray
     lateinit var mlDsaPublic: PublicKey
     lateinit var mlDsaPrivate: PrivateKey
     private lateinit var mlDsaSignature: ByteArray
@@ -120,6 +123,9 @@ class Jca {
         mlKemPublic = mlKemFactory.generatePublic(X509EncodedKeySpec(PqDer.ML_KEM_768_X509 + kmp.mlKem.encapsulationKey))
         mlKemPrivate = mlKemFactory.generatePrivate(PKCS8EncodedKeySpec(PqDer.ML_KEM_768_PKCS8_SEED + Inputs.mlKemSeed))
         mlKemCiphertext = mlKem768Encaps()
+        mlKem1024Public = mlKemFactory.generatePublic(X509EncodedKeySpec(PqDer.ML_KEM_1024_X509 + kmp.mlKem1024.encapsulationKey))
+        mlKem1024Private = mlKemFactory.generatePrivate(PKCS8EncodedKeySpec(PqDer.ML_KEM_1024_PKCS8_SEED + Inputs.mlKemSeed))
+        mlKem1024Ciphertext = mlKem1024Encaps()
         val mlDsaFactory = KeyFactory.getInstance("ML-DSA")
         mlDsaPublic = mlDsaFactory.generatePublic(X509EncodedKeySpec(PqDer.ML_DSA_44_X509 + kmp.mlDsa.publicKey))
         mlDsaPrivate = mlDsaFactory.generatePrivate(PKCS8EncodedKeySpec(PqDer.ML_DSA_44_PKCS8_SEED + Inputs.mlDsaSeed))
@@ -220,6 +226,31 @@ class Jca {
             .getInstance("ML-KEM")
             .newDecapsulator(mlKemPrivate)
             .decapsulate(mlKemCiphertext)
+            .encoded
+
+    @Benchmark
+    fun mlKem1024KeyGen(): ByteArray = mlKem1024KeyGenFrom(null)
+
+    fun mlKem1024KeyGenFrom(random: SecureRandom?): ByteArray {
+        val generator = KeyPairGenerator.getInstance("ML-KEM-1024")
+        if (random != null) generator.initialize(NamedParameterSpec("ML-KEM-1024"), random)
+        return rawKey(generator.generateKeyPair().public.encoded, PqDer.ML_KEM_1024_X509)
+    }
+
+    @Benchmark
+    fun mlKem1024Encaps(): ByteArray =
+        KEM
+            .getInstance("ML-KEM")
+            .newEncapsulator(mlKem1024Public)
+            .encapsulate()
+            .encapsulation()
+
+    @Benchmark
+    fun mlKem1024Decaps(): ByteArray =
+        KEM
+            .getInstance("ML-KEM")
+            .newDecapsulator(mlKem1024Private)
+            .decapsulate(mlKem1024Ciphertext)
             .encoded
 
     @Benchmark

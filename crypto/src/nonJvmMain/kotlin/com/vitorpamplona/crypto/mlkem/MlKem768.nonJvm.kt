@@ -22,4 +22,4 @@ package com.vitorpamplona.crypto.mlkem
 
 // The Kotlin code everywhere but the JVM and Android: CommonCrypto has no C API for it (CryptoKit
 // is Swift-only), and neither Linux nor the web has a platform library to call.
-internal actual val platformMlKem768: MlKem768Backend? = null
+internal actual val platformMlKem768: MlKemBackend? = null

@@ -28,7 +28,7 @@ import com.vitorpamplona.crypto.mldsa.MlDsa44
 import com.vitorpamplona.crypto.mldsa.MlDsa44Backend
 import com.vitorpamplona.crypto.mlkem.JcaMlKem768
 import com.vitorpamplona.crypto.mlkem.MlKem768
-import com.vitorpamplona.crypto.mlkem.MlKem768Backend
+import com.vitorpamplona.crypto.mlkem.MlKemBackend
 import com.vitorpamplona.crypto.mlkem.MlKemEncapsulation
 import com.vitorpamplona.crypto.xwing.XWing
 import java.security.PrivateKey
@@ -69,7 +69,7 @@ class PreparedPlatformKeyTest {
      */
     internal class CountingMlKem(
         private val fromSeed: Boolean = false,
-    ) : MlKem768Backend {
+    ) : MlKemBackend {
         var imports = 0
         var calls = 0
         val keys = mutableListOf<CountedKey>()
@@ -179,7 +179,7 @@ class PreparedPlatformKeyTest {
     }
 
     private fun <T> withMlKem(
-        backend: MlKem768Backend?,
+        backend: MlKemBackend?,
         block: () -> T,
     ): T {
         val previous = JcaMlKem768.selected
@@ -456,8 +456,8 @@ class PreparedPlatformKeyTest {
 
     /** A backend that hands each call to [inner] and keeps every key it made. */
     private class RecordingMlKem(
-        val inner: MlKem768Backend,
-    ) : MlKem768Backend by inner {
+        val inner: MlKemBackend,
+    ) : MlKemBackend by inner {
         val keys = mutableListOf<PlatformKey>()
 
         override fun decapsulationKey(decapsulationKey: ByteArray): PlatformKey? = inner.decapsulationKey(decapsulationKey)?.also { keys += it }

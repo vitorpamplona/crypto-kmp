@@ -43,6 +43,9 @@ class NodeCrypto {
     var mlKemPrivate: dynamic = null
     var mlKemPublic: dynamic = null
     private var mlKemCiphertext: dynamic = null
+    var mlKem1024Private: dynamic = null
+    var mlKem1024Public: dynamic = null
+    private var mlKem1024Ciphertext: dynamic = null
     var mlDsaPrivate: dynamic = null
     var mlDsaPublic: dynamic = null
     private var mlDsaSignature: dynamic = null
@@ -63,6 +66,9 @@ class NodeCrypto {
             mlKemPrivate = pkcs8(PqDer.ML_KEM_768_PKCS8_SEED + Inputs.mlKemSeed)
             mlKemPublic = nodeCrypto.createPublicKey(mlKemPrivate)
             mlKemCiphertext = nodeCrypto.encapsulate(mlKemPublic).ciphertext
+            mlKem1024Private = pkcs8(PqDer.ML_KEM_1024_PKCS8_SEED + Inputs.mlKemSeed)
+            mlKem1024Public = nodeCrypto.createPublicKey(mlKem1024Private)
+            mlKem1024Ciphertext = nodeCrypto.encapsulate(mlKem1024Public).ciphertext
             mlDsaPrivate = pkcs8(PqDer.ML_DSA_44_PKCS8_SEED + Inputs.mlDsaSeed)
             mlDsaPublic = nodeCrypto.createPublicKey(mlDsaPrivate)
             mlDsaSignature = nodeCrypto.sign(null, Inputs.message1k, mlDsaPrivate)
@@ -136,6 +142,18 @@ class NodeCrypto {
 
     @Benchmark
     fun mlKem768Decaps(): Any = nodeCrypto.decapsulate(mlKemPrivate, mlKemCiphertext)
+
+    @Benchmark
+    fun mlKem1024KeyGen(): Any = nodeCrypto.generateKeyPairSync("ml-kem-1024").publicKey
+
+    /** Key generation from crypto-kmp's seed, for the same-bytes test: the raw encapsulation key. */
+    fun mlKem1024KeyGenFromSeed(): Any = rawPublic(nodeCrypto.createPublicKey(pkcs8(PqDer.ML_KEM_1024_PKCS8_SEED + Inputs.mlKemSeed)), PqDer.ML_KEM_1024_X509.size)
+
+    @Benchmark
+    fun mlKem1024Encaps(): Any = nodeCrypto.encapsulate(mlKem1024Public).ciphertext
+
+    @Benchmark
+    fun mlKem1024Decaps(): Any = nodeCrypto.decapsulate(mlKem1024Private, mlKem1024Ciphertext)
 
     @Benchmark
     fun mlDsa44KeyGen(): Any = nodeCrypto.generateKeyPairSync("ml-dsa-44").publicKey

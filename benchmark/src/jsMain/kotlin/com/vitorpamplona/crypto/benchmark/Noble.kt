@@ -50,6 +50,8 @@ class Noble {
     val xWingSeed = uint8(Inputs.xWingSeed)
     var mlKem: dynamic = null
     private var mlKemCiphertext: dynamic = null
+    var mlKem1024: dynamic = null
+    private var mlKem1024Ciphertext: dynamic = null
     var mlDsa: dynamic = null
     private var mlDsaSignature: dynamic = null
     var xWingPublic: dynamic = null
@@ -61,6 +63,8 @@ class Noble {
         ed25519Signature = NobleEd25519.ed25519.sign(message1k, ed25519Seed)
         mlKem = NobleMlKem.ml_kem768.keygen(mlKemSeed)
         mlKemCiphertext = NobleMlKem.ml_kem768.encapsulate(mlKem.publicKey).cipherText
+        mlKem1024 = NobleMlKem.ml_kem1024.keygen(mlKemSeed)
+        mlKem1024Ciphertext = NobleMlKem.ml_kem1024.encapsulate(mlKem1024.publicKey).cipherText
         mlDsa = NobleMlDsa.ml_dsa44.keygen(mlDsaSeed)
         mlDsaSignature = NobleMlDsa.ml_dsa44.sign(message1k, mlDsa.secretKey)
         xWingPublic = NobleHybrid.ml_kem768_x25519.keygen(xWingSeed).publicKey
@@ -133,6 +137,15 @@ class Noble {
 
     @Benchmark
     fun mlKem768Decaps(): Any = NobleMlKem.ml_kem768.decapsulate(mlKemCiphertext, mlKem.secretKey)
+
+    @Benchmark
+    fun mlKem1024KeyGen(): Any = NobleMlKem.ml_kem1024.keygen(mlKemSeed).publicKey
+
+    @Benchmark
+    fun mlKem1024Encaps(): Any = NobleMlKem.ml_kem1024.encapsulate(mlKem1024.publicKey).cipherText
+
+    @Benchmark
+    fun mlKem1024Decaps(): Any = NobleMlKem.ml_kem1024.decapsulate(mlKem1024Ciphertext, mlKem1024.secretKey)
 
     @Benchmark
     fun mlDsa44KeyGen(): Any = NobleMlDsa.ml_dsa44.keygen(mlDsaSeed).publicKey

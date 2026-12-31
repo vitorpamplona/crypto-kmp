@@ -21,16 +21,21 @@
 package com.vitorpamplona.crypto.benchmark
 
 import com.vitorpamplona.crypto.mldsa.MlDsa44
+import com.vitorpamplona.crypto.mlkem.MlKem1024
 import com.vitorpamplona.crypto.mlkem.MlKem768
 import com.vitorpamplona.crypto.xwing.XWing
 import org.bouncycastle.crypto.kems.MLKEMExtractor
 import org.bouncycastle.crypto.kems.MLKEMGenerator
+import org.bouncycastle.crypto.params.MLKEMParameters
+import org.bouncycastle.crypto.params.MLKEMPrivateKeyParameters
+import org.bouncycastle.crypto.params.MLKEMPublicKeyParameters
 import org.bouncycastle.pqc.crypto.xwing.XWingKEMExtractor
 import org.bouncycastle.pqc.crypto.xwing.XWingKEMGenerator
 import org.bouncycastle.pqc.crypto.xwing.XWingPublicKeyParameters
 import java.security.MessageDigest
 import java.security.SecureRandom
 import javax.crypto.KEM
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -85,6 +90,55 @@ class PostQuantumJvmTest {
             assertContentEquals(jcaFresh.key().encoded, MlKem768.decapsulate(kmp.mlKem.decapsulationKey, jcaFresh.encapsulation()))
         }
         assertContentEquals(kmp.mlKem768Decaps(), MlKem768.decapsulate(kmp.mlKem.decapsulationKey, kmp.mlKemCiphertext))
+    }
+
+    @Test
+    fun mlKem1024() {
+        assertContentEquals(kmp.mlKem1024KeyGen(), bc.mlKem1024KeyGen())
+        if (jca.hasPostQuantum) assertContentEquals(kmp.mlKem1024KeyGen(), jca.mlKem1024KeyGenFrom(FixedRandom(Inputs.mlKemSeed)))
+
+        val fresh = MlKem1024.encapsulate(kmp.mlKem1024.encapsulationKey)
+        assertContentEquals(fresh.sharedSecret, MLKEMExtractor(bc.mlKem1024Private).extractSecret(fresh.ciphertext))
+        val bcFresh = MLKEMGenerator(SecureRandom()).generateEncapsulated(bc.mlKem1024Public)
+        assertContentEquals(bcFresh.secret, MlKem1024.decapsulate(kmp.mlKem1024.decapsulationKey, bcFresh.encapsulation))
+        if (jca.hasPostQuantum) {
+            val kem = KEM.getInstance("ML-KEM")
+            assertContentEquals(fresh.sharedSecret, kem.newDecapsulator(jca.mlKem1024Private).decapsulate(fresh.ciphertext).encoded)
+            val jcaFresh = kem.newEncapsulator(jca.mlKem1024Public).encapsulate()
+            assertContentEquals(jcaFresh.key().encoded, MlKem1024.decapsulate(kmp.mlKem1024.decapsulationKey, jcaFresh.encapsulation()))
+        }
+        assertContentEquals(kmp.mlKem1024Decaps(), kmp.mlKem1024DecapsPrepared())
+        assertEquals(MlKem1024.CIPHERTEXT_SIZE, kmp.mlKem1024Encaps().size)
+        assertEquals(MlKem1024.CIPHERTEXT_SIZE, kmp.mlKem1024EncapsPrepared().size)
+    }
+
+    /**
+     * Random keys and messages, each through crypto-kmp and Bouncy Castle: the same key pair from a
+     * seed, the same ciphertext and secret from an m, and the same implicit-rejection secret for a
+     * ciphertext with one bit changed and for one of random bytes.
+     */
+    @Test
+    fun mlKem1024OnRandomInputs() {
+        val random = Random(1024)
+        repeat(500) { i ->
+            val seed = random.nextBytes(64)
+            val m = random.nextBytes(32)
+            val pair = MlKem1024.keyPairFromSeed(seed)
+            val bcPrivate = MLKEMPrivateKeyParameters(MLKEMParameters.ml_kem_1024, seed)
+            assertContentEquals(bcPrivate.publicKey, pair.encapsulationKey, "ek $i")
+            assertContentEquals(bcPrivate.encoded, pair.decapsulationKey, "dk $i")
+
+            val sent = MlKem1024.encapsulate(pair.encapsulationKey, m)
+            val bcSent = MLKEMGenerator.internalGenerateEncapsulated(MLKEMPublicKeyParameters(MLKEMParameters.ml_kem_1024, pair.encapsulationKey), m)
+            assertContentEquals(bcSent.encapsulation, sent.ciphertext, "c $i")
+            assertContentEquals(bcSent.secret, sent.sharedSecret, "K $i")
+
+            val at = random.nextInt(MlKem1024.CIPHERTEXT_SIZE)
+            val flipped = sent.ciphertext.copyOf().also { it[at] = (it[at].toInt() xor (1 shl random.nextInt(8))).toByte() }
+            for (c in listOf(sent.ciphertext, flipped, random.nextBytes(MlKem1024.CIPHERTEXT_SIZE))) {
+                assertContentEquals(MLKEMExtractor(bcPrivate).extractSecret(c), MlKem1024.decapsulate(pair.decapsulationKey, c), "Decaps $i")
+            }
+        }
     }
 
     @Test

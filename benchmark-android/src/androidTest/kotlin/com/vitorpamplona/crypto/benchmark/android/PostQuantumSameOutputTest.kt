@@ -22,6 +22,7 @@ package com.vitorpamplona.crypto.benchmark.android
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.vitorpamplona.crypto.mldsa.MlDsa44
+import com.vitorpamplona.crypto.mlkem.MlKem1024
 import com.vitorpamplona.crypto.mlkem.MlKem768
 import com.vitorpamplona.crypto.xwing.XWing
 import org.bouncycastle.crypto.kems.MLKEMExtractor
@@ -57,6 +58,7 @@ class PostQuantumSameOutputTest {
     @Test
     fun keyGeneration() {
         assertContentEquals(kmp.mlKem768KeyGen(), bc.mlKem768KeyGen())
+        assertContentEquals(kmp.mlKem1024KeyGen(), bc.mlKem1024KeyGen())
         assertContentEquals(kmp.mlDsa44KeyGen(), bc.mlDsa44KeyGen())
         assertContentEquals(kmp.xWingKeyGen(), bc.xWingKeyGen())
         assertContentEquals(kmp.hpkeXWingDeriveKeyPair(), bc.hpkeXWingDeriveKeyPair())
@@ -68,6 +70,11 @@ class PostQuantumSameOutputTest {
         assertContentEquals(fresh.sharedSecret, MLKEMExtractor(bc.mlKemPrivate).extractSecret(fresh.ciphertext))
         val bcFresh = MLKEMGenerator(SecureRandom()).generateEncapsulated(bc.mlKemPrivate.publicKeyParameters)
         assertContentEquals(bcFresh.secret, MlKem768.decapsulate(kmp.mlKem.decapsulationKey, bcFresh.encapsulation))
+
+        val fresh1024 = MlKem1024.encapsulate(kmp.mlKem1024.encapsulationKey)
+        assertContentEquals(fresh1024.sharedSecret, MLKEMExtractor(bc.mlKem1024Private).extractSecret(fresh1024.ciphertext))
+        val bcFresh1024 = MLKEMGenerator(SecureRandom()).generateEncapsulated(bc.mlKem1024Private.publicKeyParameters)
+        assertContentEquals(bcFresh1024.secret, MlKem1024.decapsulate(kmp.mlKem1024.decapsulationKey, bcFresh1024.encapsulation))
 
         val xFresh = XWing.encapsulate(kmp.xWingPublic)
         assertContentEquals(xFresh.sharedSecret, XWingKEMExtractor(bc.xWingPrivate).extractSecret(xFresh.ciphertext))

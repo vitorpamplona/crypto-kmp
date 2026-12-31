@@ -43,7 +43,7 @@ import java.security.spec.PKCS8EncodedKeySpec
 import java.security.spec.X509EncodedKeySpec
 import javax.crypto.SecretKey
 
-internal actual val platformMlKem768: MlKem768Backend?
+internal actual val platformMlKem768: MlKemBackend?
     get() = if (KotlinOnly.isActive) null else JcaMlKem768.selected
 
 /**
@@ -63,7 +63,7 @@ internal class JcaMlKem768 private constructor(
     private val provider: Provider,
     private val api: KemApi,
     private val kem: Any,
-) : MlKem768Backend {
+) : MlKemBackend {
     private var canEncapsulate = false
     private var canDecapsulate = false
     private var canDecapsulateFromSeed = false
@@ -293,7 +293,7 @@ internal class JcaMlKem768 private constructor(
 
         /** The backend in use; null runs the Kotlin code. Tests may swap it. */
         @Volatile
-        internal var selected: MlKem768Backend? = null
+        internal var selected: MlKemBackend? = null
 
         init {
             selected = find()
