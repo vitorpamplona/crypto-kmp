@@ -22,3 +22,5 @@ package com.vitorpamplona.crypto.kdf
 
 // Kotlin/JS emulates Long, one object per value: the memory as an IntArray, a typed array on JS.
 internal actual typealias Argon2Memory = Argon2Memory32
+
+internal actual val ARGON2_MAX_MEMORY_KIB: Int = ARGON2_INT_INDEXED_MAX_KIB

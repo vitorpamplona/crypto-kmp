@@ -20,6 +20,12 @@
  */
 package com.vitorpamplona.crypto.kdf
 
+/** The most KiB one [Argon2Memory] holds on this platform, a multiple of the 4 slices of a lane. */
+internal expect val ARGON2_MAX_MEMORY_KIB: Int
+
+/** [ARGON2_MAX_MEMORY_KIB] where arrays are limited by their `Int` size: 2^30 `Long`s are 8 GiB. */
+internal const val ARGON2_INT_INDEXED_MAX_KIB: Int = (1 shl 23) - 4
+
 /**
  * Argon2's working memory, [blocks] blocks of 1024 bytes, and the compression function G over
  * them (RFC 9106 §3.5). A block is 128 64-bit words, little-endian; a word's halves are read

@@ -22,3 +22,5 @@ package com.vitorpamplona.crypto.kdf
 
 // 64-bit integers are native here: the memory as a LongArray.
 internal actual typealias Argon2Memory = Argon2Memory64
+
+internal actual val ARGON2_MAX_MEMORY_KIB: Int = ARGON2_INT_INDEXED_MAX_KIB

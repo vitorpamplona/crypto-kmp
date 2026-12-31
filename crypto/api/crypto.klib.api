@@ -463,12 +463,13 @@ final object com.vitorpamplona.crypto.ec/P384 { // com.vitorpamplona.crypto.ec/P
 }
 
 final object com.vitorpamplona.crypto.kdf/Argon2id { // com.vitorpamplona.crypto.kdf/Argon2id|null[0]
-    final const val MAX_MEMORY_KIB // com.vitorpamplona.crypto.kdf/Argon2id.MAX_MEMORY_KIB|{}MAX_MEMORY_KIB[0]
-        final fun <get-MAX_MEMORY_KIB>(): kotlin/Int // com.vitorpamplona.crypto.kdf/Argon2id.MAX_MEMORY_KIB.<get-MAX_MEMORY_KIB>|<get-MAX_MEMORY_KIB>(){}[0]
     final const val MIN_OUTPUT_LENGTH // com.vitorpamplona.crypto.kdf/Argon2id.MIN_OUTPUT_LENGTH|{}MIN_OUTPUT_LENGTH[0]
         final fun <get-MIN_OUTPUT_LENGTH>(): kotlin/Int // com.vitorpamplona.crypto.kdf/Argon2id.MIN_OUTPUT_LENGTH.<get-MIN_OUTPUT_LENGTH>|<get-MIN_OUTPUT_LENGTH>(){}[0]
     final const val MIN_SALT_SIZE // com.vitorpamplona.crypto.kdf/Argon2id.MIN_SALT_SIZE|{}MIN_SALT_SIZE[0]
         final fun <get-MIN_SALT_SIZE>(): kotlin/Int // com.vitorpamplona.crypto.kdf/Argon2id.MIN_SALT_SIZE.<get-MIN_SALT_SIZE>|<get-MIN_SALT_SIZE>(){}[0]
+
+    final val MAX_MEMORY_KIB // com.vitorpamplona.crypto.kdf/Argon2id.MAX_MEMORY_KIB|{}MAX_MEMORY_KIB[0]
+        final fun <get-MAX_MEMORY_KIB>(): kotlin/Int // com.vitorpamplona.crypto.kdf/Argon2id.MAX_MEMORY_KIB.<get-MAX_MEMORY_KIB>|<get-MAX_MEMORY_KIB>(){}[0]
 
     final fun derive(kotlin/ByteArray, kotlin/ByteArray, kotlin/Int, kotlin/Int, kotlin/Int, kotlin/Int = ..., kotlin/ByteArray = ..., kotlin/ByteArray = ...): kotlin/ByteArray // com.vitorpamplona.crypto.kdf/Argon2id.derive|derive(kotlin.ByteArray;kotlin.ByteArray;kotlin.Int;kotlin.Int;kotlin.Int;kotlin.Int;kotlin.ByteArray;kotlin.ByteArray){}[0]
 }

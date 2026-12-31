@@ -218,7 +218,8 @@ Every platform accepts and rejects the same inputs, with the same exceptions:
 
 `Argon2id.derive` takes any password, the empty one included, and uses its bytes as they are; it
 throws `IllegalArgumentException` for parameters outside RFC 9106's limits, a salt under 8 bytes or
-memory over 8 GiB. Memory the device can't provide fails with the platform's own error, so choose
+memory over `MAX_MEMORY_KIB`: 8 GiB, but 1 GiB on Wasm, where an array can't be larger. Memory the
+device can't provide fails with the platform's own error, so choose
 parameters its slowest device can afford, and never take them from someone you don't trust. Its
 lanes run one after the other, so `parallelism` changes the result, not the time. From the second
 half of its first pass on, Argon2id reads memory at addresses that depend on the password: RFC 9106

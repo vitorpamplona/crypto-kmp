@@ -37,8 +37,11 @@ public object Argon2id {
     /** The shortest output [derive] gives, in bytes. */
     public const val MIN_OUTPUT_LENGTH: Int = 4
 
-    /** The most memory [derive] takes, in KiB: just under 8 GiB, what one array holds on every platform. */
-    public const val MAX_MEMORY_KIB: Int = (1 shl 23) - 4
+    /**
+     * The most memory [derive] takes, in KiB: just under 8 GiB, or just under 1 GiB on Wasm, where
+     * V8 (Chrome, Node.js) makes no larger array. The memory is one array, so this is a limit of the platform.
+     */
+    public val MAX_MEMORY_KIB: Int = ARGON2_MAX_MEMORY_KIB
 
     /**
      * Derives [outputLength] bytes from [password].
@@ -52,10 +55,10 @@ public object Argon2id {
      *   here, so more of them don't make it faster; it is part of the result like the rest.
      * - [secret] (a "pepper") and [associatedData] are optional further inputs.
      *
-     * RFC 9106 §4 recommends 2 GiB and one iteration, or 64 MiB and three, both with four lanes.
-     * Choose the parameters yourself: with ones an attacker sends, a single call can take all the
-     * memory and run for hours. Memory the platform can't provide fails with its own error, an
-     * `OutOfMemoryError` on the JVM.
+     * RFC 9106 §4 recommends 2 GiB and one iteration, or 64 MiB and three, both with four lanes;
+     * the first is more than Wasm can hold. Choose the parameters yourself: with ones an attacker
+     * sends, a single call can take all the memory and run for hours. Memory the platform can't
+     * provide fails with its own error, an `OutOfMemoryError` on the JVM.
      *
      * Throws [IllegalArgumentException] for anything outside these limits, before it allocates
      * the memory. The memory is wiped before it returns.

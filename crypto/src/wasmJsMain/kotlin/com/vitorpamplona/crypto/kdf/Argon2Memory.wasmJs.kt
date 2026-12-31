@@ -22,3 +22,7 @@ package com.vitorpamplona.crypto.kdf
 
 // 64-bit integers are native here: the memory as a LongArray.
 internal actual typealias Argon2Memory = Argon2Memory64
+
+// V8 (Chrome, Node.js) makes no Wasm array of 1 GiB or more: it traps, which Kotlin can't catch, so
+// derive refuses it first.
+internal actual val ARGON2_MAX_MEMORY_KIB: Int = (1 shl 20) - 4
