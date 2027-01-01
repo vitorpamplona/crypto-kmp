@@ -23,10 +23,12 @@ package com.vitorpamplona.crypto.ec
 import com.vitorpamplona.crypto.random.RandomInstance
 
 /*
- * The group law follows Renes, Costello and Batina, "Complete addition formulas for prime
- * order elliptic curves" (EUROCRYPT 2016), Algorithms 4 and 6 for a = -3: complete, so the
- * same steps add any two points, equal ones and the identity included, with no branch that
- * could depend on a secret.
+ * The group law adds by Renes, Costello and Batina, "Complete addition formulas for prime order
+ * elliptic curves" (EUROCRYPT 2016), Algorithm 4 for a = -3: complete, so the same steps add any
+ * two points, equal ones and the identity included, with no branch that could depend on a secret.
+ * Doublings, most of a scalar multiplication, run in Jacobian coordinates, 8 products each where
+ * the paper's complete doubling takes 13. They are right for every point of a curve of odd order
+ * but the identity, which [EcCurve.double] puts right under a mask.
  */
 
 /**
@@ -34,13 +36,13 @@ import com.vitorpamplona.crypto.random.RandomInstance
  * of: the group law, the scalar multiplications and Diffie-Hellman with its checks. The public
  * objects document the operations. [b], [gx] and [gy] are in [field]'s Montgomery domain.
  */
-internal class EcCurve(
+internal class EcCurve<E>(
     /** The curve's name, for messages. */
     private val name: String,
-    private val field: EcField,
-    private val b: LongArray,
-    private val gx: LongArray,
-    private val gy: LongArray,
+    private val field: EcField<E>,
+    private val b: E,
+    private val gx: E,
+    private val gy: E,
     /** n, the order of the group G generates (SEC 2), in big-endian hex. */
     order: String,
 ) {
@@ -106,7 +108,7 @@ internal class EcCurve(
     }
 
     /** The point [encoded] holds, after RFC 8446 §4.2.8.2's checks; public data, so they may branch. */
-    fun decodePoint(encoded: ByteArray): EcPoint {
+    fun decodePoint(encoded: ByteArray): EcPoint<E> {
         require(encoded.size == publicKeySize) { "$name public key must be $publicKeySize bytes, was ${encoded.size}" }
         require(encoded[0] == 0x04.toByte()) { "$name public key must be an uncompressed point (0x04)" }
         require(belowP(encoded, 1) && belowP(encoded, 1 + size)) { "$name public key has a coordinate at or above p" }
@@ -115,7 +117,7 @@ internal class EcCurve(
         field.toMontgomery(x, x)
         field.toMontgomery(y, y)
         require(isOnCurve(x, y)) { "$name public key is not on the curve" }
-        return EcPoint(field, x, y, field.one.copyOf())
+        return EcPoint(field, x, y, copyOf(field.one))
     }
 
     /** Whether the [size] big-endian bytes at [offset] are below p. */
@@ -133,7 +135,7 @@ internal class EcCurve(
 
     /** Writes x (and y, if [withY]) of the affine form of [point] into [out] at [offset]. */
     private fun toAffine(
-        point: EcPoint,
+        point: EcPoint<E>,
         out: ByteArray,
         offset: Int,
         withY: Boolean,
@@ -149,27 +151,61 @@ internal class EcCurve(
             field.fromMontgomery(coordinate, coordinate)
             field.toBytes(coordinate, out, offset + size)
         }
-        zInverse.fill(0)
-        coordinate.fill(0)
+        field.wipe(zInverse)
+        field.wipe(coordinate)
     }
 
-    /** The generator G. */
-    fun generator() = EcPoint(field, gx.copyOf(), gy.copyOf(), field.one.copyOf())
+    private fun copyOf(a: E): E = field.zero().also { field.copy(it, 0, a, 0) }
 
-    /** out = p + q, by RCB Algorithm 4. [out] may be [p] or [q]. */
-    fun add(
-        out: EcPoint,
-        p: EcPoint,
-        q: EcPoint,
+    /** The generator G. */
+    fun generator() = EcPoint(field, copyOf(gx), copyOf(gy), copyOf(field.one))
+
+    /**
+     * The eight field elements [add] and [double] work in: one set for a whole scalar
+     * multiplication, which [wipe]s it at the end. What they hold on entry doesn't matter.
+     */
+    class Scratch<E>(
+        private val field: EcField<E>,
     ) {
         val t0 = field.zero()
         val t1 = field.zero()
         val t2 = field.zero()
         val t3 = field.zero()
         val t4 = field.zero()
-        val x3 = field.zero()
-        val y3 = field.zero()
-        val z3 = field.zero()
+        val x = field.zero()
+        val y = field.zero()
+        val z = field.zero()
+
+        fun wipe() {
+            field.wipe(t0)
+            field.wipe(t1)
+            field.wipe(t2)
+            field.wipe(t3)
+            field.wipe(t4)
+            field.wipe(x)
+            field.wipe(y)
+            field.wipe(z)
+        }
+    }
+
+    /**
+     * out = p + q, by RCB Algorithm 4. [out] may be [p] or [q]. The [EcField.reduce]s are where a sum
+     * would outgrow the product it goes into.
+     */
+    fun add(
+        out: EcPoint<E>,
+        p: EcPoint<E>,
+        q: EcPoint<E>,
+        scratch: Scratch<E> = Scratch(field),
+    ) {
+        val t0 = scratch.t0
+        val t1 = scratch.t1
+        val t2 = scratch.t2
+        val t3 = scratch.t3
+        val t4 = scratch.t4
+        val x3 = scratch.x
+        val y3 = scratch.y
+        val z3 = scratch.z
         field.mul(t0, p.x, q.x)
         field.mul(t1, p.y, q.y)
         field.mul(t2, p.z, q.z)
@@ -190,15 +226,18 @@ internal class EcCurve(
         field.sub(y3, x3, y3)
         field.mul(z3, b, t2)
         field.sub(x3, y3, z3)
+        field.reduce(x3)
         field.add(z3, x3, x3)
         field.add(x3, x3, z3)
         field.sub(z3, t1, x3)
         field.add(x3, t1, x3)
+        field.reduce(x3)
         field.mul(y3, b, y3)
         field.add(t1, t2, t2)
         field.add(t2, t1, t2)
         field.sub(y3, y3, t2)
         field.sub(y3, y3, t0)
+        field.reduce(y3)
         field.add(t1, y3, y3)
         field.add(y3, t1, y3)
         field.add(t1, t0, t0)
@@ -206,187 +245,217 @@ internal class EcCurve(
         field.sub(t0, t0, t2)
         field.mul(t1, t4, y3)
         field.mul(t2, t0, y3)
-        field.mul(y3, x3, z3)
-        field.add(y3, y3, t2)
-        field.mul(x3, t3, x3)
-        field.sub(x3, x3, t1)
-        field.mul(z3, t4, z3)
+        field.mul(out.y, x3, z3)
+        field.add(out.y, out.y, t2)
+        field.reduce(out.y)
+        field.mul(out.x, t3, x3)
+        field.sub(out.x, out.x, t1)
+        field.mul(out.z, t4, z3)
         field.mul(t1, t3, t0)
-        field.add(z3, z3, t1)
-        x3.copyInto(out.x)
-        y3.copyInto(out.y)
-        z3.copyInto(out.z)
-        wipe(t0, t1, t2, t3, t4, x3, y3, z3)
-    }
-
-    /** out = 2p, by RCB Algorithm 6. [out] may be [p]. */
-    fun double(
-        out: EcPoint,
-        p: EcPoint,
-    ) {
-        val t0 = field.zero()
-        val t1 = field.zero()
-        val t2 = field.zero()
-        val t3 = field.zero()
-        val x3 = field.zero()
-        val y3 = field.zero()
-        val z3 = field.zero()
-        field.sqr(t0, p.x)
-        field.sqr(t1, p.y)
-        field.sqr(t2, p.z)
-        field.mul(t3, p.x, p.y)
-        field.add(t3, t3, t3)
-        field.mul(z3, p.x, p.z)
-        field.add(z3, z3, z3)
-        field.mul(y3, b, t2)
-        field.sub(y3, y3, z3)
-        field.add(x3, y3, y3)
-        field.add(y3, x3, y3)
-        field.sub(x3, t1, y3)
-        field.add(y3, t1, y3)
-        field.mul(y3, x3, y3)
-        field.mul(x3, x3, t3)
-        field.add(t3, t2, t2)
-        field.add(t2, t2, t3)
-        field.mul(z3, b, z3)
-        field.sub(z3, z3, t2)
-        field.sub(z3, z3, t0)
-        field.add(t3, z3, z3)
-        field.add(z3, z3, t3)
-        field.add(t3, t0, t0)
-        field.add(t0, t3, t0)
-        field.sub(t0, t0, t2)
-        field.mul(t0, t0, z3)
-        field.add(y3, y3, t0)
-        field.mul(t0, p.y, p.z)
-        field.add(t0, t0, t0)
-        field.mul(z3, t0, z3)
-        field.sub(x3, x3, z3)
-        field.mul(z3, t0, t1)
-        field.add(z3, z3, z3)
-        field.add(z3, z3, z3)
-        x3.copyInto(out.x)
-        y3.copyInto(out.y)
-        z3.copyInto(out.z)
-        wipe(t0, t1, t2, t3, x3, y3, z3)
-    }
-
-    private fun wipe(vararg temporaries: LongArray) {
-        for (t in temporaries) t.fill(0)
+        field.add(out.z, out.z, t1)
+        field.reduce(out.z)
     }
 
     /**
-     * out = the [table] entry (an [EcPoint.toLimbs]) at the secret [index]: every entry is read,
-     * under a mask that keeps only that one. One loop over all the limbs of a point, with no
-     * call into [field]: this runs for every nibble of a scalar.
+     * out = 2^[times]·p. [out] may be [p].
+     *
+     * (X:Y:Z) is (XZ : YZ^2 : Z) in Jacobian coordinates, x = X/Z^2 and y = Y/Z^3, where a doubling
+     * for a = -3 is, with A = 3(X - Z^2)(X + Z^2) and B = 4XY^2,
+     * X' = A^2 - 2B, Y' = A(B - X') - 8Y^4, Z' = 2YZ. And (X:Y:Z) there is (XZ : Y : Z^3) here.
+     *
+     * No doubling of a point other than the identity gives the identity, the order being odd. The
+     * identity (Z = 0) stays at Z = 0, and comes back as (0:0:0): its Y is then set to 1, by mask.
      */
-    private fun select(
-        out: EcPoint,
-        table: Array<LongArray>,
-        index: Int,
-        scratch: LongArray,
+    fun double(
+        out: EcPoint<E>,
+        p: EcPoint<E>,
+        times: Int = 1,
+        scratch: Scratch<E> = Scratch(field),
     ) {
-        scratch.fill(0)
-        for (i in table.indices) {
-            val entry = table[i]
-            val mask = -equal(i, index).toLong()
-            for (j in scratch.indices) scratch[j] = scratch[j] or (entry[j] and mask)
+        val zz = scratch.t0
+        val yy = scratch.t1
+        val b4 = scratch.t2
+        val a = scratch.t3
+        val t = scratch.t4
+        val x = scratch.x
+        val y = scratch.y
+        val z = scratch.z
+        field.sqr(zz, p.z)
+        field.mul(x, p.x, p.z)
+        field.mul(y, p.y, zz)
+        field.copy(z, 0, p.z, 0)
+        for (i in 0 until times) {
+            if (i > 0) field.sqr(zz, z)
+            field.sqr(yy, y)
+            field.add(yy, yy, yy)
+            field.mul(z, y, z)
+            field.add(z, z, z)
+            field.add(b4, x, x)
+            field.mul(b4, b4, yy)
+            field.sub(a, x, zz)
+            field.add(t, x, zz)
+            field.mul(a, a, t)
+            field.add(t, a, a)
+            field.add(a, t, a)
+            field.sqr(x, a)
+            field.sub(x, x, b4)
+            field.sub(x, x, b4)
+            field.sub(y, b4, x)
+            field.mul(y, a, y)
+            field.sqr(yy, yy)
+            field.sub(y, y, yy)
+            field.sub(y, y, yy)
         }
-        out.fromLimbs(scratch)
+        field.sqr(zz, z)
+        field.mul(out.x, x, z)
+        field.mul(out.z, zz, z)
+        field.copy(out.y, 0, y, 0)
+        field.setOneIf(out.y, -field.isZero(z))
+        field.reduce(out.y)
+    }
+
+    /** t = the [table] entry (see [put]) at the secret [index], read without revealing it. [row] is a [EcField.table] of 3. */
+    private fun select(
+        t: EcPoint<E>,
+        table: E,
+        index: Int,
+        row: E,
+    ) {
+        field.select(row, table, index)
+        field.copy(t.x, 0, row, 0)
+        field.copy(t.y, 0, row, 1)
+        field.copy(t.z, 0, row, 2)
+    }
+
+    /** Writes [p] to entry [index] of a [table] of points: X, Y and Z in a row. */
+    private fun put(
+        table: E,
+        index: Int,
+        p: EcPoint<E>,
+    ) {
+        field.copy(table, 3 * index, p.x, 0)
+        field.copy(table, 3 * index + 1, p.y, 0)
+        field.copy(table, 3 * index + 2, p.z, 0)
     }
 
     /**
-     * [k]P for a big-endian scalar of [size] bytes, by a fixed 4-bit window: 4 doublings and one
-     * addition of a table entry per nibble, the entry picked by reading all 16 under masks.
-     * Every scalar takes the same steps; the identity at the start and nibbles of 0 are
-     * handled by the complete formulas.
+     * [k]P for a big-endian scalar of [size] bytes, by a fixed window of [WINDOW] bits in signed
+     * digits: k = sum d·2^([WINDOW]·i) with each d in -16..16, so a table of 0P to 16P holds them
+     * all, negation being free. Each digit takes [WINDOW] doublings and one addition of a table
+     * entry, picked by reading all 17 under masks and negated under one. Every scalar takes the same
+     * steps; the identity at the start and digits of 0 are handled by the complete formulas.
      */
     fun scalarMult(
         k: ByteArray,
-        p: EcPoint,
-    ): EcPoint {
+        p: EcPoint<E>,
+    ): EcPoint<E> {
+        val scratch = Scratch(field)
         val q = EcPoint(field)
         val t = EcPoint(field)
-        val table =
-            Array(16) { i ->
-                if (i > 0) add(t, t, p)
-                t.toLimbs()
-            }
-        val scratch = LongArray(table[0].size)
-        for (byte in k) {
-            for (nibble in intArrayOf((byte.toInt() ushr 4) and 15, byte.toInt() and 15)) {
-                double(q, q)
-                double(q, q)
-                double(q, q)
-                double(q, q)
-                select(t, table, nibble, scratch)
-                add(q, q, t)
-            }
+        val table = field.table(3 * (HALF_WINDOW + 1))
+        for (i in 0..HALF_WINDOW) {
+            if (i > 0) add(t, t, p, scratch)
+            put(table, i, t)
+        }
+        val row = field.table(3)
+        // One bit more than k has, so that the top digit is not negative.
+        val digits = 8 * size / WINDOW + 1
+        for (i in digits - 1 downTo 0) {
+            if (i < digits - 1) double(q, q, WINDOW, scratch)
+            // Booth's recoding: the digit's bits and the top one of the digit below, which carries.
+            var bits = 0
+            for (j in WINDOW downTo 0) bits = (bits shl 1) or bit(k, WINDOW * i + j - 1)
+            val negative = -(bits ushr WINDOW)
+            val magnitude = (((bits xor negative) and (2 * HALF_WINDOW - 1)) + 1) ushr 1
+            select(t, table, magnitude, row)
+            field.negateIf(t.y, negative)
+            add(q, q, t, scratch)
         }
         t.wipe()
-        scratch.fill(0)
-        for (entry in table) entry.fill(0)
+        scratch.wipe()
+        field.wipe(row)
+        field.wipe(table)
         return q
     }
 
+    /** The columns of [generatorMult]'s comb: the bits of k between two of its teeth. */
+    private val columns = (8 * size + TEETH - 1) / TEETH
+
+    /** The columns each of the [COMBS] tables covers. */
+    private val span = (columns + COMBS - 1) / COMBS
+
     /**
-     * The comb table for [generatorMult]: entry d is the sum of 2^(2·size·t)·G over the bits t
-     * of d (0..3), so entry 0 is the identity. Public values, built once on first use and never
-     * written after.
+     * The tables for [generatorMult]: entry d of table j is the sum of 2^([columns]·t + [span]·j)·G over
+     * the bits t of d, so entry 0 is the identity. Public values, built once on first use and never
+     * written after: 4 tables of 32 points, 21 KiB for P-384.
      */
-    private val generatorComb: Array<LongArray> by lazy {
-        val teeth = Array(4) { generator() }
-        for (t in 1 until 4) {
-            teeth[t].copyFrom(teeth[t - 1])
-            repeat(2 * size) { double(teeth[t], teeth[t]) }
+    private val generatorCombs: List<E> by lazy {
+        val scratch = Scratch(field)
+        // The powers of two of G that the tables add up, in increasing order.
+        val powers = ArrayList<EcPoint<E>>(TEETH * COMBS)
+        val power = generator()
+        var exponent = 0
+        for (t in 0 until TEETH) {
+            for (j in 0 until COMBS) {
+                val next = columns * t + span * j
+                double(power, power, next - exponent, scratch)
+                exponent = next
+                powers += EcPoint(field).also { it.copyFrom(power) }
+            }
         }
-        val table = Array(16) { EcPoint(field) }
-        for (d in 1 until 16) {
-            val top = 31 - d.countLeadingZeroBits()
-            add(table[d], table[d xor (1 shl top)], teeth[top])
+        List(COMBS) { j ->
+            val points = Array(1 shl TEETH) { EcPoint(field) }
+            val table = field.table(3 * points.size)
+            for (d in points.indices) {
+                if (d > 0) {
+                    val top = 31 - d.countLeadingZeroBits()
+                    add(points[d], points[d xor (1 shl top)], powers[COMBS * top + j], scratch)
+                }
+                put(table, d, points[d])
+            }
+            table
         }
-        Array(16) { table[it].toLimbs() }
     }
 
     /**
-     * [k]G for a big-endian scalar of [size] bytes, by a four-tooth comb over [generatorComb]: with
-     * c = 2·size, a quarter of k's bits, bits i, i+c, i+2c and i+3c pick one entry for column i, so
-     * c doublings and c additions replace [scalarMult]'s 4c and c. The entry is read under masks,
-     * like [scalarMult]'s, and every scalar takes the same steps.
+     * [k]G for a big-endian scalar of [size] bytes, by [COMBS] combs of [TEETH] teeth: the bits of k
+     * that are [columns] apart pick one table entry, and columns [span] apart share their doublings.
+     * So [span] doublings and [columns] additions, 20 and 77 for P-384, replace [scalarMult]'s 380 and 77.
+     * The entry is read under masks, like [scalarMult]'s, and every scalar takes the same steps.
      */
-    fun generatorMult(k: ByteArray): EcPoint {
-        val table = generatorComb
-        val columns = 2 * size
+    fun generatorMult(k: ByteArray): EcPoint<E> {
+        val tables = generatorCombs
+        val scratch = Scratch(field)
         val q = EcPoint(field)
         val t = EcPoint(field)
-        val scratch = LongArray(table[0].size)
-        for (i in columns - 1 downTo 0) {
-            double(q, q)
-            val digit = bit(k, i) or (bit(k, i + columns) shl 1) or (bit(k, i + 2 * columns) shl 2) or (bit(k, i + 3 * columns) shl 3)
-            select(t, table, digit, scratch)
-            add(q, q, t)
+        val row = field.table(3)
+        for (i in span - 1 downTo 0) {
+            if (i < span - 1) double(q, q, 1, scratch)
+            for (j in 0 until COMBS) {
+                val column = i + span * j
+                if (column >= columns) continue
+                var digit = 0
+                for (tooth in TEETH - 1 downTo 0) digit = (digit shl 1) or bit(k, column + columns * tooth)
+                select(t, tables[j], digit, row)
+                add(q, q, t, scratch)
+            }
         }
         t.wipe()
-        scratch.fill(0)
+        scratch.wipe()
+        field.wipe(row)
         return q
     }
 
-    /** Bit [i] (0 the least significant) of the big-endian [k]: [i] is public. */
+    /** Bit [i] (0 the least significant) of the big-endian [k], 0 outside it: [i] is public. */
     private fun bit(
         k: ByteArray,
         i: Int,
-    ): Int = (k[size - 1 - i / 8].toInt() ushr (i % 8)) and 1
+    ): Int = if (i < 0 || i >= 8 * size) 0 else (k[size - 1 - i / 8].toInt() ushr (i % 8)) and 1
 
-    /** 1 when a == b, else 0, for a and b in 0..15. No branch. */
-    private fun equal(
-        a: Int,
-        b: Int,
-    ): Int = ((a xor b) - 1) ushr 31
-
-    /** Whether affine (x, y), in the Montgomery domain, is on y^2 = x^3 - 3x + b. */
+    /** Whether affine (x, y), in the Montgomery domain, is on y^2 = x^3 - 3x + b: public data. */
     fun isOnCurve(
-        x: LongArray,
-        y: LongArray,
+        x: E,
+        y: E,
     ): Boolean {
         val rhs = field.zero()
         val threeX = field.zero()
@@ -396,9 +465,21 @@ internal class EcCurve(
         field.add(threeX, threeX, x)
         field.sub(rhs, rhs, threeX)
         field.add(rhs, rhs, b)
-        val lhs = field.zero()
-        field.sqr(lhs, y)
-        return lhs.contentEquals(rhs)
+        val difference = field.zero()
+        field.sqr(difference, y)
+        field.sub(difference, difference, rhs)
+        return field.isZero(difference) == 1
+    }
+
+    private companion object {
+        /** The bits of a digit in [scalarMult]. */
+        const val WINDOW = 5
+
+        /** The largest digit, 2^([WINDOW] - 1). */
+        const val HALF_WINDOW = 16
+
+        const val TEETH = 5
+        const val COMBS = 4
     }
 }
 
@@ -406,31 +487,21 @@ internal class EcCurve(
  * A point of an [EcCurve] in projective coordinates (X:Y:Z), x = X/Z and y = Y/Z, each coordinate
  * in [field]'s Montgomery domain. The identity is (0:1:0).
  */
-internal class EcPoint(
-    field: EcField,
-    val x: LongArray = field.zero(),
-    val y: LongArray = field.one.copyOf(),
-    val z: LongArray = field.zero(),
+internal class EcPoint<E>(
+    private val field: EcField<E>,
+    val x: E = field.zero(),
+    val y: E = field.zero().also { field.copy(it, 0, field.one, 0) },
+    val z: E = field.zero(),
 ) {
-    fun copyFrom(other: EcPoint) {
-        other.x.copyInto(x)
-        other.y.copyInto(y)
-        other.z.copyInto(z)
+    fun copyFrom(other: EcPoint<E>) {
+        field.copy(x, 0, other.x, 0)
+        field.copy(y, 0, other.y, 0)
+        field.copy(z, 0, other.z, 0)
     }
 
     fun wipe() {
-        x.fill(0)
-        y.fill(0)
-        z.fill(0)
-    }
-
-    /** The limbs of X, Y and Z in one array, as [EcCurve] keeps its tables. */
-    fun toLimbs(): LongArray = x + y + z
-
-    /** This point from its [toLimbs]. */
-    fun fromLimbs(limbs: LongArray) {
-        limbs.copyInto(x, 0, 0, x.size)
-        limbs.copyInto(y, 0, x.size, 2 * x.size)
-        limbs.copyInto(z, 0, 2 * x.size, 3 * x.size)
+        field.wipe(x)
+        field.wipe(y)
+        field.wipe(z)
     }
 }

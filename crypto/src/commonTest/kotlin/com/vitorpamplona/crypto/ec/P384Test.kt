@@ -152,24 +152,24 @@ class P384Test {
         val points = List(3) { curve.scalarMult(randomScalar(random), curve.generator()) }
         for (p in points) {
             // Doubling is adding a point to itself, and the identity changes nothing.
-            val doubled = EcPoint(P384Field)
-            val added = EcPoint(P384Field)
+            val doubled = EcPoint(p384Field)
+            val added = EcPoint(p384Field)
             curve.double(doubled, p)
             curve.add(added, p, p)
             assertTrue(samePoint(doubled, added))
-            curve.add(added, p, EcPoint(P384Field))
+            curve.add(added, p, EcPoint(p384Field))
             assertTrue(samePoint(added, p))
         }
         // Addition commutes and associates.
-        val ab = EcPoint(P384Field).also { curve.add(it, points[0], points[1]) }
-        val ba = EcPoint(P384Field).also { curve.add(it, points[1], points[0]) }
+        val ab = EcPoint(p384Field).also { curve.add(it, points[0], points[1]) }
+        val ba = EcPoint(p384Field).also { curve.add(it, points[1], points[0]) }
         assertTrue(samePoint(ab, ba))
-        val abC = EcPoint(P384Field).also { curve.add(it, ab, points[2]) }
-        val bc = EcPoint(P384Field).also { curve.add(it, points[1], points[2]) }
-        val aBc = EcPoint(P384Field).also { curve.add(it, points[0], bc) }
+        val abC = EcPoint(p384Field).also { curve.add(it, ab, points[2]) }
+        val bc = EcPoint(p384Field).also { curve.add(it, points[1], points[2]) }
+        val aBc = EcPoint(p384Field).also { curve.add(it, points[0], bc) }
         assertTrue(samePoint(abC, aBc))
         // n·G is the identity: G has order n.
-        assertEquals(1, P384Field.isZero(curve.scalarMult(order, curve.generator()).z))
+        assertEquals(1, p384Field.isZero(curve.scalarMult(order, curve.generator()).z))
         assertFalse(samePoint(points[0], points[1]))
     }
 
@@ -182,7 +182,7 @@ class P384Test {
         for (k in List(8) { randomScalar(random) } + edges) {
             assertTrue(samePoint(curve.generatorMult(k), curve.scalarMult(k, curve.generator())), k.toHexKey())
         }
-        assertEquals(1, P384Field.isZero(curve.generatorMult(order).z))
+        assertEquals(1, p384Field.isZero(curve.generatorMult(order).z))
     }
 
     @Test
@@ -232,16 +232,21 @@ class P384Test {
 
     /** Whether two projective points are the same: X1·Z2 = X2·Z1 and Y1·Z2 = Y2·Z1. */
     private fun samePoint(
-        a: EcPoint,
-        b: EcPoint,
+        a: EcPoint<IntArray>,
+        b: EcPoint<IntArray>,
+    ): Boolean = sameProduct(a.x, b.z, b.x, a.z) && sameProduct(a.y, b.z, b.y, a.z)
+
+    private fun sameProduct(
+        a: IntArray,
+        b: IntArray,
+        c: IntArray,
+        d: IntArray,
     ): Boolean {
-        val l = P384Field.zero()
-        val r = P384Field.zero()
-        P384Field.mul(l, a.x, b.z)
-        P384Field.mul(r, b.x, a.z)
-        if (!l.contentEquals(r)) return false
-        P384Field.mul(l, a.y, b.z)
-        P384Field.mul(r, b.y, a.z)
-        return l.contentEquals(r)
+        val l = p384Field.zero()
+        val r = p384Field.zero()
+        p384Field.mul(l, a, b)
+        p384Field.mul(r, c, d)
+        p384Field.sub(l, l, r)
+        return p384Field.isZero(l) == 1
     }
 }

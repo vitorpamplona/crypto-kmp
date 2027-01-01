@@ -197,8 +197,8 @@ class P256Test {
 
     /** Whether two projective points are the same: X1·Z2 = X2·Z1 and Y1·Z2 = Y2·Z1. */
     private fun samePoint(
-        a: EcPoint,
-        b: EcPoint,
+        a: EcPoint<LongArray>,
+        b: EcPoint<LongArray>,
     ): Boolean {
         val l = P256Field.zero()
         val r = P256Field.zero()

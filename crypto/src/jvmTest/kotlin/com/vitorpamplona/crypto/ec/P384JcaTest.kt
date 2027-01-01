@@ -33,6 +33,7 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * The pure-Kotlin P-384 against JCA's (SunEC) on random keys: the public key of a JCA private
@@ -87,72 +88,99 @@ class P384JcaTest {
         }
     }
 
+    private val field = P384Field28
+    private val r = BigInteger.ONE.shiftLeft(392)
+    private val rInverse = r.modInverse(p)
+
     @Test
     fun fieldArithmeticMatchesBigInteger() {
-        val r = BigInteger.ONE.shiftLeft(392).mod(p)
-        val rInverse = r.modInverse(p)
         repeat(2000) {
             val a = BigInteger(384, java.util.Random(random.nextLong())).mod(p)
             val b = if (it % 10 == 0) p.subtract(BigInteger.ONE) else BigInteger(384, java.util.Random(random.nextLong())).mod(p)
-            val fa = P384Field.fromBytes(a.to48(), 0)
-            val fb = P384Field.fromBytes(b.to48(), 0)
-            val out = P384Field.zero()
-
-            P384Field.add(out, fa, fb)
-            assertEquals(a.add(b).mod(p), value(out))
-            P384Field.sub(out, fa, fb)
-            assertEquals(a.subtract(b).mod(p), value(out))
-            // mul is Montgomery's: a·b·R^-1.
-            P384Field.mul(out, fa, fb)
-            assertEquals(a.multiply(b).multiply(rInverse).mod(p), value(out))
-            P384Field.sqr(out, fa)
-            assertEquals(a.multiply(a).multiply(rInverse).mod(p), value(out))
+            checkField(a, limbs(a), b, limbs(b))
             // In place, as the point formulas call them.
-            val aliased = fa.copyOf()
-            P384Field.mul(aliased, aliased, fb)
+            val aliased = limbs(a)
+            field.mul(aliased, aliased, limbs(b))
             assertEquals(a.multiply(b).multiply(rInverse).mod(p), value(aliased))
-            fb.copyInto(aliased)
-            P384Field.mul(aliased, fa, aliased)
-            assertEquals(a.multiply(b).multiply(rInverse).mod(p), value(aliased))
+            val other = limbs(b)
+            field.mul(other, limbs(a), other)
+            assertEquals(a.multiply(b).multiply(rInverse).mod(p), value(other))
 
-            val ma = P384Field.zero().also { P384Field.toMontgomery(it, fa) }
+            val ma = field.zero().also { m -> field.toMontgomery(m, limbs(a)) }
             assertEquals(a.multiply(r).mod(p), value(ma))
-            P384Field.fromMontgomery(out, ma)
+            val out = field.zero()
+            field.fromMontgomery(out, ma)
             assertEquals(a, value(out))
-            if (a.signum() != 0) {
-                P384Field.invert(out, ma)
-                P384Field.fromMontgomery(out, out)
-                assertEquals(a.modInverse(p), value(out))
-            }
+            field.invert(out, ma)
+            field.fromMontgomery(out, out)
+            assertEquals(if (a.signum() == 0) a else a.modInverse(p), value(out))
         }
     }
 
     /** Every pair of the values where limbs are all ones or all zeros, and those next to 0, p and R. */
     @Test
     fun fieldArithmeticAtTheEdges() {
-        val r = BigInteger.ONE.shiftLeft(392)
-        val rInverse = r.modInverse(p)
         val powers = (0..383).filter { it % 28 in listOf(0, 1, 27) || it % 32 in listOf(0, 31) }.map { BigInteger.ONE.shiftLeft(it) }
         val edges =
             (powers + powers.map { it - BigInteger.ONE } + powers.map { p - it } + listOf(BigInteger.ZERO, p - BigInteger.ONE, p.shiftRight(1), r.mod(p), p - r.mod(p)))
                 .map { it.mod(p) }
                 .distinct()
-        val out = P384Field.zero()
-        val limbs = edges.map { P384Field.fromBytes(it.to48(), 0) }
-        for ((i, a) in edges.withIndex()) {
-            assertEquals(a, value(limbs[i]))
-            P384Field.sqr(out, limbs[i])
-            assertEquals((a * a * rInverse).mod(p), value(out), "$a squared")
-            for ((j, b) in edges.withIndex()) {
-                P384Field.mul(out, limbs[i], limbs[j])
-                assertEquals((a * b * rInverse).mod(p), value(out), "$a * $b")
-                P384Field.add(out, limbs[i], limbs[j])
-                assertEquals((a + b).mod(p), value(out), "$a + $b")
-                P384Field.sub(out, limbs[i], limbs[j])
-                assertEquals((a - b).mod(p), value(out), "$a - $b")
-            }
+        for (a in edges) for (b in edges) checkField(a, limbs(a), b, limbs(b))
+    }
+
+    /**
+     * The limbs the point formulas may hand to a product at their largest, in every mix of signs:
+     * up to 3·2^28 in both, where the middle column comes nearest to overflowing.
+     */
+    @Test
+    fun fieldArithmeticOnLooseLimbs() {
+        val full = (1 shl 28) - 1
+        val limits = listOf(0, full, 3 * full, -full, -3 * full)
+        val loose =
+            limits.flatMap { low -> limits.map { top -> IntArray(14) { if (it == 13) top / 4096 else low } } } +
+                List(200) { IntArray(14) { if (it == 13) random.nextInt(-(1 shl 18), 1 shl 18) else random.nextInt(-3 * full, 3 * full) } }
+        for (a in loose) for (b in loose.take(40)) checkField(integer(a), a, integer(b), b)
+        for (a in loose) {
+            val reduced = a.copyOf().also(field::reduce)
+            assertEquals(integer(a).mod(p), integer(reduced).mod(p))
+            assertTrue(reduced.dropLast(1).all { it in 0..full })
+            assertTrue(integer(reduced).abs() < BigInteger.ONE.shiftLeft(384) + BigInteger.ONE.shiftLeft(369))
+            assertEquals(integer(a).mod(p), integer(a.copyOf().also(field::freeze)))
         }
     }
 
-    private fun value(limbs: LongArray): BigInteger = BigInteger(1, ByteArray(48).also { P384Field.toBytes(limbs, it, 0) })
+    private fun checkField(
+        a: BigInteger,
+        fa: IntArray,
+        b: BigInteger,
+        fb: IntArray,
+    ) {
+        val out = field.zero()
+        // mul is Montgomery's: a·b·R^-1.
+        field.mul(out, fa, fb)
+        assertEquals((a * b * rInverse).mod(p), value(out), "$a * $b")
+        field.sqr(out, fa)
+        assertEquals((a * a * rInverse).mod(p), value(out), "$a squared")
+        field.add(out, fa, fb)
+        assertEquals((a + b).mod(p), value(out), "$a + $b")
+        field.sub(out, fa, fb)
+        assertEquals((a - b).mod(p), value(out), "$a - $b")
+        fa.copyInto(out)
+        field.negateIf(out, 0)
+        assertContentEquals(fa, out)
+        field.negateIf(out, -1)
+        assertEquals(a.negate().mod(p), value(out), "-$a")
+        field.setOneIf(out, 0)
+        assertEquals(a.negate().mod(p), value(out))
+        field.setOneIf(out, -1)
+        assertEquals(r.mod(p), value(out))
+        assertEquals(if (a.mod(p).signum() == 0) 1 else 0, field.isZero(fa.copyOf()))
+    }
+
+    private fun limbs(x: BigInteger): IntArray = field.fromBytes(x.to48(), 0)
+
+    /** The signed limbs' value, not reduced. */
+    private fun integer(limbs: IntArray): BigInteger = limbs.foldRight(BigInteger.ZERO) { limb, high -> high.shiftLeft(28) + BigInteger.valueOf(limb.toLong()) }
+
+    private fun value(limbs: IntArray): BigInteger = BigInteger(1, ByteArray(48).also { field.toBytes(limbs.copyOf(), it, 0) })
 }
