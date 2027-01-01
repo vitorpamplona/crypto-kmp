@@ -26,7 +26,7 @@ From Maven Central, nothing to set up:
 
 ```kotlin
 dependencies {
-    implementation("com.vitorpamplona.crypto:crypto:2.2.0")
+    implementation("com.vitorpamplona.crypto:crypto:2.3.0")
 }
 ```
 
