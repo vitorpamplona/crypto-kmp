@@ -21,82 +21,125 @@
 package com.vitorpamplona.crypto.ec
 
 /**
- * The prime field an [EcCurve] is over, in constant time: [P256Field] and [P384Field]. An element
- * is an array of limbs, least significant first, always fully reduced. Elements are in the
- * field's Montgomery domain between [toMontgomery] and [fromMontgomery].
+ * The prime field an [EcCurve] is over, in constant time: [P256Field] and P-384's [p384Field]. An
+ * element is an array [E] of limbs, least significant first, a `LongArray` or an `IntArray` as the
+ * field prefers. Elements are in the field's Montgomery domain between [toMontgomery] and
+ * [fromMontgomery].
+ *
+ * The same element may have several representations. [mul] and [sqr] give a *reduced* one; [add]
+ * and [sub] may leave their carries for later, so their results grow with every step: [reduce]
+ * brings one back. How far that may go before a [mul] is a field's own matter, and [EcCurve]'s
+ * formulas are written for the strictest: EcFormulaBoundsTest follows the sizes through them.
+ * Only [freeze], and so [isZero] and [toBytes], gives the one value below p.
  */
-internal interface EcField {
+internal interface EcField<E> {
     /** The bytes of an encoded element. */
     val size: Int
 
     /** 1 in the Montgomery domain. */
-    val one: LongArray
+    val one: E
 
     /** p as [size] big-endian bytes, for range checks on encoded coordinates. */
     val modulus: ByteArray
 
-    fun zero(): LongArray
+    fun zero(): E
+
+    /** [count] elements in one array, zeroed: what [select] reads, and [copy] writes. */
+    fun table(count: Int): E
+
+    /** Copies element [from] of [source] to element [to] of [out], either a single element or a [table]. */
+    fun copy(
+        out: E,
+        to: Int,
+        source: E,
+        from: Int,
+    )
+
+    fun wipe(a: E)
+
+    /**
+     * out = the three elements at 3·[index] of [table], a [table] of 3·n: every entry is read, under
+     * a mask that keeps only the secret [index]'s. [out] is a [table] of 3.
+     */
+    fun select(
+        out: E,
+        table: E,
+        index: Int,
+    )
 
     /** out = a·b, in the Montgomery domain. [out] may be [a] or [b]. */
     fun mul(
-        out: LongArray,
-        a: LongArray,
-        b: LongArray,
+        out: E,
+        a: E,
+        b: E,
     )
 
     /** out = a^2, in the Montgomery domain. [out] may be [a]. */
     fun sqr(
-        out: LongArray,
-        a: LongArray,
+        out: E,
+        a: E,
     )
 
-    /** out = a + b mod p. [out] may be [a] or [b]. */
+    /** out = a + b mod p, maybe not reduced. [out] may be [a] or [b]. */
     fun add(
-        out: LongArray,
-        a: LongArray,
-        b: LongArray,
+        out: E,
+        a: E,
+        b: E,
     )
 
-    /** out = a - b mod p. [out] may be [a] or [b]. */
+    /** out = a - b mod p, maybe not reduced. [out] may be [a] or [b]. */
     fun sub(
-        out: LongArray,
-        a: LongArray,
-        b: LongArray,
+        out: E,
+        a: E,
+        b: E,
+    )
+
+    /** a = -a if [mask] is all ones, unchanged if it is 0. */
+    fun negateIf(
+        a: E,
+        mask: Int,
+    )
+
+    /** The same element with its limbs and value back in the range of a product's. */
+    fun reduce(a: E)
+
+    /** The same element as its one value in [0, p). */
+    fun freeze(a: E)
+
+    /** a = 1 (Montgomery) if [mask] is all ones, unchanged if it is 0. */
+    fun setOneIf(
+        a: E,
+        mask: Int,
     )
 
     fun toMontgomery(
-        out: LongArray,
-        a: LongArray,
+        out: E,
+        a: E,
     )
 
     fun fromMontgomery(
-        out: LongArray,
-        a: LongArray,
+        out: E,
+        a: E,
     )
 
     /** out = a^-1, in the Montgomery domain; 0 for 0. */
     fun invert(
-        out: LongArray,
-        a: LongArray,
+        out: E,
+        a: E,
     )
 
-    /** 1 if [a] is zero, else 0, without a branch on its value. */
-    fun isZero(a: LongArray): Int {
-        var acc = 0L
-        for (limb in a) acc = acc or limb
-        // A limb is below 2^32, so acc is too: acc - 1 goes negative exactly when acc is 0.
-        return ((acc - 1) ushr 63).toInt()
-    }
+    /** 1 if [a] is zero, else 0, without a branch on its value. It [freeze]s [a]. */
+    fun isZero(a: E): Int
 
     /** The [size] big-endian bytes at [offset] as limbs, not reduced: callers check them against p. */
     fun fromBytes(
         bytes: ByteArray,
         offset: Int,
-    ): LongArray
+    ): E
 
-    /** [a], a reduced element outside the Montgomery domain, as [size] big-endian bytes at [offset]. */
+    /** [a], outside the Montgomery domain, as [size] big-endian bytes at [offset]. It [freeze]s [a]. */
     fun toBytes(
-        a: LongArray,
+        a: E,
         out: ByteArray,
         offset: Int,
     )

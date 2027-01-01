@@ -41,7 +41,7 @@ import com.vitorpamplona.crypto.toUnsignedLong
  * Nothing here allocates scratch: [mul] works in locals and [add], [sub] in the output, so no
  * secret-derived temporary is left in an array to wipe; [invert] wipes its two copies.
  */
-internal object P256Field : EcField {
+internal object P256Field : EcField<LongArray> {
     private const val LIMBS = 8
 
     private const val MASK = 0xFFFF_FFFFL
@@ -63,6 +63,69 @@ internal object P256Field : EcField {
     override val modulus: ByteArray = ByteArray(32) { i -> (P[LIMBS - 1 - i / 4] ushr (24 - 8 * (i % 4))).toByte() }
 
     override fun zero(): LongArray = LongArray(LIMBS)
+
+    override fun table(count: Int): LongArray = LongArray(count * LIMBS)
+
+    override fun copy(
+        out: LongArray,
+        to: Int,
+        source: LongArray,
+        from: Int,
+    ) {
+        source.copyInto(out, to * LIMBS, from * LIMBS, (from + 1) * LIMBS)
+    }
+
+    override fun wipe(a: LongArray) = a.fill(0L)
+
+    override fun select(
+        out: LongArray,
+        table: LongArray,
+        index: Int,
+    ) {
+        val row = out.size
+        out.fill(0L)
+        for (i in 0 until table.size / row) {
+            // All ones when i == index, else 0.
+            val keep = -(((i xor index) - 1) ushr 31).toLong()
+            val at = i * row
+            for (j in 0 until row) out[j] = out[j] or (table[at + j] and keep)
+        }
+    }
+
+    /** -a is p - a, but 0 for 0. */
+    override fun negateIf(
+        a: LongArray,
+        mask: Int,
+    ) {
+        val keep = -(mask and 1).toLong()
+        var borrow = 0L
+        for (i in 0 until LIMBS) {
+            val d = P[i] - a[i] - borrow
+            a[i] = a[i] xor ((a[i] xor (d and MASK)) and keep)
+            borrow = d ushr 63
+        }
+        subtractPIfAtLeastP(a, 0L)
+    }
+
+    override fun setOneIf(
+        a: LongArray,
+        mask: Int,
+    ) {
+        val keep = -(mask and 1).toLong()
+        for (i in 0 until LIMBS) a[i] = a[i] xor ((a[i] xor one[i]) and keep)
+    }
+
+    /** Every operation here gives a value below p already. */
+    override fun reduce(a: LongArray) = Unit
+
+    override fun freeze(a: LongArray) = Unit
+
+    override fun isZero(a: LongArray): Int {
+        var acc = 0L
+        for (limb in a) acc = acc or limb
+        // A limb is below 2^32, so acc is too: acc - 1 goes negative exactly when acc is 0.
+        return ((acc - 1) ushr 63).toInt()
+    }
 
     /**
      * out = a·b·R^-1 mod p. [out] may be [a] or [b].

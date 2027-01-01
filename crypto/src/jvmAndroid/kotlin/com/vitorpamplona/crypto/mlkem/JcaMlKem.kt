@@ -23,6 +23,7 @@ package com.vitorpamplona.crypto.mlkem
 import com.vitorpamplona.crypto.GivenBytes
 import com.vitorpamplona.crypto.JcaCheckVectors
 import com.vitorpamplona.crypto.JcaKey
+import com.vitorpamplona.crypto.JcaSelection
 import com.vitorpamplona.crypto.KotlinOnly
 import com.vitorpamplona.crypto.PlatformKey
 import com.vitorpamplona.crypto.destroyQuietly
@@ -46,20 +47,33 @@ import javax.crypto.SecretKey
 internal actual val platformMlKem768: MlKemBackend?
     get() = if (KotlinOnly.isActive) null else JcaMlKem768.selected
 
+internal actual val platformMlKem1024: MlKemBackend?
+    get() = if (KotlinOnly.isActive) null else JcaMlKem1024.selected
+
+internal actual val platformMlKem1024ForParsedKeys: MlKemBackend?
+    get() = if (KotlinOnly.isActive) null else JcaMlKem1024.selectedForParsedKeys
+
+/** JCA's ML-KEM-768 on this JVM or device; looked for on first use. */
+internal object JcaMlKem768 : JcaMlKem.Selection(JcaMlKem.Parameters.ML_KEM_768)
+
+/** JCA's ML-KEM-1024 on this JVM or device; looked for on first use. */
+internal object JcaMlKem1024 : JcaMlKem.Selection(JcaMlKem.Parameters.ML_KEM_1024)
+
 /**
- * JCA's ML-KEM-768 from one named [provider]: OpenJDK's SunJCE (JDK 24+, and the 21.0.13 and
+ * JCA's ML-KEM for one parameter set from one named [provider]: OpenJDK's SunJCE (JDK 24+, and the 21.0.13 and
  * 17.0.21 backports). javax.crypto.KEM is Java 21 API (also in the 17.0.21 backport) that Android
  * lacks through API 37, so it is reached by reflection; KeyFactory and KeyPairGenerator are not.
  *
  * Keys go in as RFC 9935's encodings (draft-ietf-lamps-kyber-certificates): the encapsulation key
- * as an X.509 SubjectPublicKeyInfo around the raw 1,184 bytes, the decapsulation key as PKCS#8 in
- * the expandedKey form (the 2,400 bytes) or, for X-Wing, in the seed form (d || z), which the
+ * as an X.509 SubjectPublicKeyInfo around the raw bytes, the decapsulation key as PKCS#8 in
+ * the expandedKey form or, for X-Wing and HPKE, in the seed form (d || z), which the
  * provider expands. Encapsulation takes the caller's m through [GivenBytes], so it is
  * Encaps_internal(ek, m) like the Kotlin code. A key pair from a seed gives only the public key:
- * JCA exports a private key in the seed form, never expanded, so [MlKem768.keyPairFromSeed]
+ * JCA exports a private key in the seed form, never expanded, so [MlKemCore.keyPairFromSeed]
  * stays on the Kotlin code.
  */
-internal class JcaMlKem768 private constructor(
+internal class JcaMlKem private constructor(
+    private val parameters: Parameters,
     private val provider: Provider,
     private val api: KemApi,
     private val kem: Any,
@@ -72,11 +86,14 @@ internal class JcaMlKem768 private constructor(
 
     override val checksKeys: Boolean get() = rejectsBadKeys
 
+    /** Not OpenJDK's ML-KEM-1024: [Parameters.openJdkTakesParsedKeys]. */
+    override val takesParsedKeys: Boolean = parameters.openJdkTakesParsedKeys || provider.name != "SunJCE"
+
     override fun encapsulationKey(encapsulationKey: ByteArray): PlatformKey? = if (!canEncapsulate) null else jcaOrNull { importPublic(encapsulationKey) }
 
-    override fun decapsulationKey(decapsulationKey: ByteArray): PlatformKey? = if (!canDecapsulate) null else jcaOrNull { decapsulatorOf(importPrivate(PKCS8_EXPANDED, decapsulationKey)) }
+    override fun decapsulationKey(decapsulationKey: ByteArray): PlatformKey? = if (!canDecapsulate) null else jcaOrNull { decapsulatorOf(importPrivate(parameters.pkcs8Expanded, decapsulationKey)) }
 
-    override fun decapsulationKeyFromSeed(seed: ByteArray): PlatformKey? = if (!canDecapsulateFromSeed) null else jcaOrNull { decapsulatorOf(importPrivate(PKCS8_SEED, seed)) }
+    override fun decapsulationKeyFromSeed(seed: ByteArray): PlatformKey? = if (!canDecapsulateFromSeed) null else jcaOrNull { decapsulatorOf(importPrivate(parameters.pkcs8Seed, seed)) }
 
     override fun encapsulationKeyFromSeed(seed: ByteArray): ByteArray? = if (!canGenerate) null else jcaOrNull { generate(seed) }
 
@@ -110,7 +127,7 @@ internal class JcaMlKem768 private constructor(
             throw e
         }
 
-    private fun importPublic(ek: ByteArray): JcaKey = JcaKey(KeyFactory.getInstance("ML-KEM", provider).generatePublic(X509EncodedKeySpec(X509 + ek)))
+    private fun importPublic(ek: ByteArray): JcaKey = JcaKey(KeyFactory.getInstance("ML-KEM", provider).generatePublic(X509EncodedKeySpec(parameters.x509 + ek)))
 
     private fun importPrivate(
         prefix: ByteArray,
@@ -127,14 +144,15 @@ internal class JcaMlKem768 private constructor(
 
     private fun generate(seed: ByteArray): ByteArray? {
         val random = GivenBytes(seed)
-        val generator = KeyPairGenerator.getInstance("ML-KEM-768", provider)
-        generator.initialize(NamedParameterSpec("ML-KEM-768"), random)
+        val generator = KeyPairGenerator.getInstance(parameters.algorithm, provider)
+        generator.initialize(NamedParameterSpec(parameters.algorithm), random)
         val pair = generator.generateKeyPair()
         destroyQuietly(pair.private)
         val encoded = pair.public.encoded
-        if (!random.allUsed || encoded.size != X509.size + MlKem768.ENCAPSULATION_KEY_SIZE) return null
-        for (i in X509.indices) if (encoded[i] != X509[i]) return null
-        return encoded.copyOfRange(X509.size, encoded.size)
+        val x509 = parameters.x509
+        if (!random.allUsed || encoded.size != x509.size + parameters.encapsulationKeySize) return null
+        for (i in x509.indices) if (encoded[i] != x509[i]) return null
+        return encoded.copyOfRange(x509.size, encoded.size)
     }
 
     private fun encapsulateWith(
@@ -146,7 +164,7 @@ internal class JcaMlKem768 private constructor(
         val encapsulated = api.encapsulate.invoke(api.newEncapsulator.invoke(kem, publicKey, random))
         val sharedSecret = secretBytes(api.key.invoke(encapsulated) as SecretKey)
         val ciphertext = api.encapsulation.invoke(encapsulated) as ByteArray
-        if (!random.allUsed || sharedSecret.size != MlKem768.SHARED_SECRET_SIZE || ciphertext.size != MlKem768.CIPHERTEXT_SIZE) {
+        if (!random.allUsed || sharedSecret.size != SHARED_SECRET_SIZE || ciphertext.size != parameters.ciphertextSize) {
             sharedSecret.fill(0)
             return null
         }
@@ -159,7 +177,7 @@ internal class JcaMlKem768 private constructor(
     ): ByteArray? {
         val decapsulator = (key as? Decapsulator)?.decapsulator ?: return null
         val secret = secretBytes(api.decapsulate.invoke(decapsulator, ciphertext) as SecretKey)
-        if (secret.size == MlKem768.SHARED_SECRET_SIZE) return secret
+        if (secret.size == SHARED_SECRET_SIZE) return secret
         secret.fill(0)
         return null
     }
@@ -183,18 +201,21 @@ internal class JcaMlKem768 private constructor(
     private fun check(): Boolean {
         val seed = JcaCheckVectors.mlKemSeed()
         val m = JcaCheckVectors.mlKemRandomness()
-        val dk = JcaCheckVectors.mlKemDecapsulationKey()
-        val ek = dk.copyOfRange(EK_OFFSET, EK_OFFSET + MlKem768.ENCAPSULATION_KEY_SIZE)
-        val ciphertext = JcaCheckVectors.mlKemCiphertext()
+        val dk = parameters.answers.decapsulationKey()
+        // dk = s-hat || ek || H(ek) || z, where ek is t-hat (as long as s-hat) and 32 bytes of rho.
+        val ekOffset = parameters.encapsulationKeySize - 32
+        val hashOffset = ekOffset + parameters.encapsulationKeySize
+        val ek = dk.copyOfRange(ekOffset, hashOffset)
+        val ciphertext = parameters.answers.ciphertext()
         val tampered = ciphertext.copyOf().also { it[100] = (it[100].toInt() xor 4).toByte() }
 
         canEncapsulate =
             detectOrNull {
                 val got = encapsulateWith(importPublic(ek), m)
-                got != null && got.ciphertext.contentEquals(ciphertext) && JcaCheckVectors.sha256(got.sharedSecret).contentEquals(JcaCheckVectors.mlKemSharedSecretSha256)
+                got != null && got.ciphertext.contentEquals(ciphertext) && JcaCheckVectors.sha256(got.sharedSecret).contentEquals(parameters.answers.sharedSecretSha256)
             } == true
-        canDecapsulate = decapsulates(detectOrNull { decapsulatorOf(importPrivate(PKCS8_EXPANDED, dk)) }, ciphertext, tampered)
-        canDecapsulateFromSeed = decapsulates(detectOrNull { decapsulatorOf(importPrivate(PKCS8_SEED, seed)) }, ciphertext, tampered)
+        canDecapsulate = decapsulates(detectOrNull { decapsulatorOf(importPrivate(parameters.pkcs8Expanded, dk)) }, ciphertext, tampered)
+        canDecapsulateFromSeed = decapsulates(detectOrNull { decapsulatorOf(importPrivate(parameters.pkcs8Seed, seed)) }, ciphertext, tampered)
         canGenerate = detectOrNull { generate(seed) }?.contentEquals(ek) == true
 
         // A coefficient of q (3,329 = 0xd01) in t-hat's first slot, and a flipped H(ek) bit.
@@ -203,10 +224,10 @@ internal class JcaMlKem768 private constructor(
                 it[0] = 0x01
                 it[1] = ((it[1].toInt() and 0xf0) or 0x0d).toByte()
             }
-        val badDk = dk.copyOf().also { it[HASH_OFFSET] = (it[HASH_OFFSET].toInt() xor 1).toByte() }
+        val badDk = dk.copyOf().also { it[hashOffset] = (it[hashOffset].toInt() xor 1).toByte() }
         rejectsBadKeys = (canEncapsulate || canDecapsulate) &&
             (!canEncapsulate || detectOrNull { encapsulateWith(importPublic(badEk), m) } == null) &&
-            (!canDecapsulate || detectOrNull { decapsulateWith(decapsulatorOf(importPrivate(PKCS8_EXPANDED, badDk)), ciphertext) } == null)
+            (!canDecapsulate || detectOrNull { decapsulateWith(decapsulatorOf(importPrivate(parameters.pkcs8Expanded, badDk)), ciphertext) } == null)
         return canEncapsulate || canDecapsulate || canDecapsulateFromSeed || canGenerate
     }
 
@@ -221,8 +242,8 @@ internal class JcaMlKem768 private constructor(
                 val rejected = decapsulateWith(key, tampered)
                 shared != null &&
                     rejected != null &&
-                    JcaCheckVectors.sha256(shared).contentEquals(JcaCheckVectors.mlKemSharedSecretSha256) &&
-                    JcaCheckVectors.sha256(rejected).contentEquals(JcaCheckVectors.mlKemRejectedSha256)
+                    JcaCheckVectors.sha256(shared).contentEquals(parameters.answers.sharedSecretSha256) &&
+                    JcaCheckVectors.sha256(rejected).contentEquals(parameters.answers.rejectedSha256)
             } == true
 
     /** Which operations passed [check], for tests. */
@@ -266,41 +287,65 @@ internal class JcaMlKem768 private constructor(
         }
     }
 
-    companion object {
-        // RFC 9935's SubjectPublicKeyInfo and PKCS#8 seed and expandedKey forms for
-        // id-alg-ml-kem-768 (2.16.840.1.101.3.4.4.2), each followed by the raw key bytes.
-        private val X509 = hexBytes("308204b2300b0609608648016503040402038204a100")
-        private val PKCS8_SEED = hexBytes("3054020100300b060960864801650304040204428040")
-        private val PKCS8_EXPANDED = hexBytes("30820978020100300b06096086480165030404020482096404820960")
-
-        /** Where a decapsulation key holds ek, and H(ek) after it. */
-        private const val EK_OFFSET = 1152
-        private const val HASH_OFFSET = EK_OFFSET + MlKem768.ENCAPSULATION_KEY_SIZE
-
+    /**
+     * What differs between the parameter sets: the [algorithm]'s name in JCA, its sizes, its
+     * encodings and the Kotlin code's [answers]. [x509] is RFC 9935's SubjectPublicKeyInfo, and
+     * [pkcs8Seed] and [pkcs8Expanded] its PKCS#8 seed and expandedKey forms, each up to the raw
+     * key bytes that follow.
+     */
+    internal enum class Parameters(
+        val algorithm: String,
+        val encapsulationKeySize: Int,
+        val ciphertextSize: Int,
+        val x509: ByteArray,
+        val pkcs8Seed: ByteArray,
+        val pkcs8Expanded: ByteArray,
+        val answers: JcaCheckVectors.MlKemAnswers,
         /**
-         * The providers worth calling, by how they compare with the Kotlin implementation:
-         * OpenJDK's SunJCE from Java 21, about twice as fast as the Kotlin code on 21.0.13 and 25
-         * (BENCHMARKS.md), but not on 17.0.21, whose older JIT makes it no faster; Android's platform
-         * Conscrypt and a bundled one (BoringSSL), for when Android ships the KEM API. Each still
-         * has to pass [check].
+         * Whether a parsed key should go to OpenJDK's code, which expands A on every call. For
+         * ML-KEM-1024's 16 polynomials that leaves it no faster than the Kotlin code, which keeps A, at
+         * decapsulating with a parsed key, and 1.25 times slower at encapsulating, for four times
+         * the allocation (x86-64, OpenJDK 21 and 25; BENCHMARKS.md, "ML-KEM-1024").
          */
-        private val CANDIDATES =
-            listOf(
-                "SunJCE" to { javaFeatureVersion >= 21 },
-                "AndroidOpenSSL" to { true },
-                "Conscrypt" to { true },
-            )
+        val openJdkTakesParsedKeys: Boolean,
+    ) {
+        /** id-alg-ml-kem-768, 2.16.840.1.101.3.4.4.2. */
+        ML_KEM_768(
+            "ML-KEM-768",
+            MlKem768.ENCAPSULATION_KEY_SIZE,
+            MlKem768.CIPHERTEXT_SIZE,
+            x509 = hexBytes("308204b2300b0609608648016503040402038204a100"),
+            pkcs8Seed = hexBytes("3054020100300b060960864801650304040204428040"),
+            pkcs8Expanded = hexBytes("30820978020100300b06096086480165030404020482096404820960"),
+            JcaCheckVectors.MlKem768Answers,
+            openJdkTakesParsedKeys = true,
+        ),
 
-        /** The backend in use; null runs the Kotlin code. Tests may swap it. */
-        @Volatile
-        internal var selected: MlKemBackend? = null
+        /** id-alg-ml-kem-1024, 2.16.840.1.101.3.4.4.3. */
+        ML_KEM_1024(
+            "ML-KEM-1024",
+            MlKem1024.ENCAPSULATION_KEY_SIZE,
+            MlKem1024.CIPHERTEXT_SIZE,
+            x509 = hexBytes("30820632300b06096086480165030404030382062100"),
+            pkcs8Seed = hexBytes("3054020100300b060960864801650304040304428040"),
+            pkcs8Expanded = hexBytes("30820c78020100300b060960864801650304040304820c6404820c60"),
+            JcaCheckVectors.MlKem1024Answers,
+            openJdkTakesParsedKeys = false,
+        ),
+    }
 
-        init {
-            selected = find()
-        }
+    /** One parameter set's backend: each object of it runs [find] when first used. */
+    internal abstract class Selection(
+        private val parameters: Parameters,
+    ) : JcaSelection<MlKemBackend>() {
+        /**
+         * [selected] if it takes parsed keys. A desktop JDK's answer is [Parameters.openJdkTakesParsedKeys],
+         * without asking JCA for its providers, which takes 40 ms the first time.
+         */
+        val selectedForParsedKeys: MlKemBackend?
+            get() = selectedUnless(javaFeatureVersion > 0 && !parameters.openJdkTakesParsedKeys)?.takeIf { it.takesParsedKeys }
 
-        /** The first candidate that is present, worth it, and passes [check]; else null. */
-        fun find(): JcaMlKem768? =
+        override fun find(): JcaMlKem? =
             detectOrNull {
                 CANDIDATES.firstNotNullOfOrNull { (name, worthIt) ->
                     Security.getProvider(name)?.takeIf { worthIt() }?.let { forProvider(it) }
@@ -308,11 +353,29 @@ internal class JcaMlKem768 private constructor(
             }
 
         /** The backend over [provider] with the operations that passed [check], or null if none did. */
-        fun forProvider(provider: Provider): JcaMlKem768? =
+        fun forProvider(provider: Provider): JcaMlKem? =
             detectOrNull {
                 val api = KemApi.load() ?: return@detectOrNull null
                 val kem = api.getInstance.invoke(null, "ML-KEM", provider) ?: return@detectOrNull null
-                JcaMlKem768(provider, api, kem).takeIf { it.check() }
+                JcaMlKem(parameters, provider, api, kem).takeIf { it.check() }
             }
+    }
+
+    private companion object {
+        const val SHARED_SECRET_SIZE = 32
+
+        /**
+         * The providers worth calling, by how they compare with the Kotlin implementation:
+         * OpenJDK's SunJCE from Java 21, 1.5 to 2 times as fast as the Kotlin code on 21.0.13 and 25
+         * (BENCHMARKS.md), but not on 17.0.21, whose older JIT makes it no faster; Android's platform
+         * Conscrypt and a bundled one (BoringSSL), for when Android ships the KEM API. Each still
+         * has to pass [check].
+         */
+        val CANDIDATES =
+            listOf(
+                "SunJCE" to { javaFeatureVersion >= 21 },
+                "AndroidOpenSSL" to { true },
+                "Conscrypt" to { true },
+            )
     }
 }

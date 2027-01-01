@@ -23,11 +23,16 @@ package com.vitorpamplona.crypto
 import com.vitorpamplona.crypto.curve25519.JcaX25519
 import com.vitorpamplona.crypto.curve25519.X25519
 import com.vitorpamplona.crypto.curve25519.scalarMult
+import com.vitorpamplona.crypto.hybrid.MlKem1024P384
 import com.vitorpamplona.crypto.mldsa.JcaMlDsa44
+import com.vitorpamplona.crypto.mldsa.JcaMlDsa87
 import com.vitorpamplona.crypto.mldsa.MlDsa44
+import com.vitorpamplona.crypto.mldsa.MlDsa87
 import com.vitorpamplona.crypto.mldsa.sign
 import com.vitorpamplona.crypto.mldsa.verify
+import com.vitorpamplona.crypto.mlkem.JcaMlKem1024
 import com.vitorpamplona.crypto.mlkem.JcaMlKem768
+import com.vitorpamplona.crypto.mlkem.MlKem1024
 import com.vitorpamplona.crypto.mlkem.MlKem768
 import com.vitorpamplona.crypto.mlkem.decapsulate
 import com.vitorpamplona.crypto.mlkem.encapsulate
@@ -79,6 +84,105 @@ class PostQuantumJcaTest {
                 assertContentEquals(kotlin, MlKem768.decapsulate(pair.decapsulationKey, ct), "round $round")
             }
             assertContentEquals(expected.ciphertext, MlKem768.encapsulate(pair.encapsulationKey, m).ciphertext)
+        }
+    }
+
+    @Test
+    fun mlKem1024MatchesKotlin() {
+        if (!jdkHasPostQuantum) return
+        val jca = assertNotNull(JcaMlKem1024.forProvider(Security.getProvider("SunJCE")))
+        repeat(40) { round ->
+            val seed = random.nextBytes(MlKem1024.SEED_SIZE)
+            val pair = KotlinOnly.run { MlKem1024.keyPairFromSeed(seed) }
+            val m = random.nextBytes(32)
+            val expected = KotlinOnly.run { MlKem1024.encapsulate(pair.encapsulationKey, m) }
+            val got = assertNotNull(jca.encapsulate(pair.encapsulationKey, m), "round $round")
+            assertContentEquals(expected.ciphertext, got.ciphertext, "round $round")
+            assertContentEquals(expected.sharedSecret, got.sharedSecret, "round $round")
+            assertContentEquals(pair.encapsulationKey, jca.encapsulationKeyFromSeed(seed), "round $round")
+
+            val fromSeed = assertNotNull(jca.decapsulationKeyFromSeed(seed))
+            for (ct in listOf(expected.ciphertext, flipOne(expected.ciphertext), random.nextBytes(MlKem1024.CIPHERTEXT_SIZE))) {
+                val kotlin = KotlinOnly.run { MlKem1024.decapsulate(pair.decapsulationKey, ct) }
+                assertContentEquals(kotlin, KotlinOnly.run { MlKem1024.core.decapsulateFromSeed(seed, ct) }, "round $round")
+                assertContentEquals(kotlin, jca.decapsulate(pair.decapsulationKey, ct), "round $round")
+                assertContentEquals(kotlin, jca.decapsulate(fromSeed, ct), "round $round")
+                assertContentEquals(kotlin, MlKem1024.decapsulate(pair.decapsulationKey, ct), "round $round")
+                assertContentEquals(kotlin, MlKem1024.core.decapsulateFromSeed(seed, ct), "round $round")
+            }
+            assertContentEquals(expected.ciphertext, MlKem1024.encapsulate(pair.encapsulationKey, m).ciphertext)
+        }
+    }
+
+    @Test
+    fun mlKem1024PublicApiKeepsItsChecks() {
+        val pair = MlKem1024.generateKeyPair()
+        val badKey =
+            pair.encapsulationKey.copyOf().also {
+                it[0] = 0xff.toByte()
+                it[1] = 0xff.toByte()
+            }
+        assertFailsWith<IllegalArgumentException> { MlKem1024.encapsulate(badKey) }
+        val badHash = pair.decapsulationKey.copyOf().also { it[3110] = (it[3110].toInt() xor 1).toByte() }
+        val ct = MlKem1024.encapsulate(pair.encapsulationKey).ciphertext
+        assertFailsWith<IllegalArgumentException> { MlKem1024.decapsulate(badHash, ct) }
+        assertFailsWith<IllegalArgumentException> { MlKem1024.decapsulate(pair.decapsulationKey, ct.copyOf(100)) }
+        assertFailsWith<IllegalArgumentException> { MlKem1024.encapsulate(pair.encapsulationKey, ByteArray(31)) }
+        assertFailsWith<IllegalArgumentException> { MlKem1024.core.decapsulateFromSeed(pair.seed, ct.copyOf(100)) }
+        assertFailsWith<IllegalArgumentException> { MlKem1024.core.decapsulateFromSeed(pair.seed.copyOf(63), ct) }
+        assertFailsWith<IllegalArgumentException> { MlKem1024.core.encapsulationKeyFromSeed(pair.seed.copyOf(63)) }
+    }
+
+    @Test
+    fun mlKem1024P384MatchesKotlin() {
+        repeat(8) { round ->
+            val sk = random.nextBytes(MlKem1024P384.PRIVATE_KEY_SIZE)
+            val pk = KotlinOnly.run { MlKem1024P384.publicKey(sk) }
+            assertContentEquals(pk, MlKem1024P384.publicKey(sk), "round $round")
+            val eseed = random.nextBytes(MlKem1024P384.ENCAPSULATION_RANDOMNESS_SIZE)
+            val expected = KotlinOnly.run { MlKem1024P384.encapsulate(pk, eseed) }
+            val got = MlKem1024P384.encapsulate(pk, eseed)
+            assertContentEquals(expected.ciphertext, got.ciphertext, "round $round")
+            assertContentEquals(expected.sharedSecret, got.sharedSecret, "round $round")
+            // The ciphertext as sent, and with its ML-KEM half one bit off.
+            val tampered = expected.ciphertext.copyOf().also { it[round * 100] = (it[round * 100].toInt() xor 2).toByte() }
+            for (ct in listOf(expected.ciphertext, tampered)) {
+                assertContentEquals(KotlinOnly.run { MlKem1024P384.decapsulate(sk, ct) }, MlKem1024P384.decapsulate(sk, ct), "round $round")
+            }
+        }
+    }
+
+    @Test
+    fun mlDsa87MatchesKotlin() {
+        if (!jdkHasPostQuantum) return
+        val jca = assertNotNull(JcaMlDsa87.forProvider(Security.getProvider("SUN")))
+        repeat(20) { round ->
+            val pair = KotlinOnly.run { MlDsa87.keyPairFromSeed(random.nextBytes(MlDsa87.SEED_SIZE)) }
+            val message = random.nextBytes(random.nextInt(0, 3000))
+            val rnd = if (round % 3 == 0) ByteArray(32) else random.nextBytes(32)
+            val expected = KotlinOnly.run { MlDsa87.core.signInternal(pair.privateKey, byteArrayOf(0, 0) + message, rnd) }
+            assertContentEquals(expected, jca.sign(MlDsa87.core, pair.privateKey, message, rnd), "round $round")
+            // A key with an out-of-range s1 coefficient goes to the Kotlin code, which rejects it.
+            val malformed = pair.privateKey.copyOf().also { it[128] = 0xff.toByte() }
+            assertNull(jca.sign(MlDsa87.core, malformed, message, rnd))
+            assertFailsWith<IllegalArgumentException> { MlDsa87.sign(malformed, message) }
+            assertContentEquals(KotlinOnly.run { MlDsa87.sign(pair.privateKey, message, deterministic = true) }, MlDsa87.sign(pair.privateKey, message, deterministic = true))
+
+            val other = message + 1.toByte()
+            for ((msg, sig) in listOf(message to expected, message to flipOne(expected), other to expected)) {
+                val kotlin = KotlinOnly.run { MlDsa87.verify(pair.publicKey, msg, sig) }
+                // The key kept decoded takes another path through the Kotlin code.
+                assertEquals(kotlin, MlDsa87.verify(MlDsa87.PublicKey.fromBytes(pair.publicKey), msg, sig), "round $round")
+                // JCA may throw on a malformed signature (null), leaving the answer to Kotlin.
+                jca.verify(pair.publicKey, msg, sig)?.let { assertEquals(kotlin, it, "round $round") }
+                assertEquals(kotlin, MlDsa87.verify(pair.publicKey, msg, sig), "round $round")
+            }
+            // A context goes to the Kotlin code, which JCA can't be given one.
+            val context = random.nextBytes(1 + random.nextInt(255))
+            val withContext = MlDsa87.sign(pair.privateKey, message, context, deterministic = true)
+            assertContentEquals(KotlinOnly.run { MlDsa87.sign(pair.privateKey, message, context, deterministic = true) }, withContext)
+            assertEquals(true, MlDsa87.verify(pair.publicKey, message, withContext, context))
+            assertEquals(false, MlDsa87.verify(pair.publicKey, message, withContext))
         }
     }
 

@@ -23,6 +23,7 @@ package com.vitorpamplona.crypto.mldsa
 import com.vitorpamplona.crypto.GivenBytes
 import com.vitorpamplona.crypto.JcaCheckVectors
 import com.vitorpamplona.crypto.JcaKey
+import com.vitorpamplona.crypto.JcaSelection
 import com.vitorpamplona.crypto.KotlinOnly
 import com.vitorpamplona.crypto.PlatformKey
 import com.vitorpamplona.crypto.detectOrNull
@@ -41,19 +42,35 @@ import java.security.spec.X509EncodedKeySpec
 internal actual val platformMlDsa44: MlDsaBackend?
     get() = if (KotlinOnly.isActive) null else JcaMlDsa44.selected
 
+internal actual val platformMlDsa44ForParsedVerify: MlDsaBackend?
+    get() = if (KotlinOnly.isActive) null else JcaMlDsa44.selectedForParsedVerify
+
+internal actual val platformMlDsa87: MlDsaBackend?
+    get() = if (KotlinOnly.isActive) null else JcaMlDsa87.selected
+
+internal actual val platformMlDsa87ForParsedVerify: MlDsaBackend?
+    get() = if (KotlinOnly.isActive) null else JcaMlDsa87.selectedForParsedVerify
+
+/** JCA's ML-DSA-44 on this JVM or device; looked for on first use. */
+internal object JcaMlDsa44 : JcaMlDsa.Selection(JcaMlDsa.Parameters.ML_DSA_44)
+
+/** JCA's ML-DSA-87 on this JVM or device; looked for on first use. */
+internal object JcaMlDsa87 : JcaMlDsa.Selection(JcaMlDsa.Parameters.ML_DSA_87)
+
 /**
- * JCA's ML-DSA-44 from one named [provider]: OpenJDK's SUN (JDK 24+, and the 21.0.13 and 17.0.21
+ * JCA's ML-DSA for one parameter set from one named [provider]: OpenJDK's SUN (JDK 24+, and the 21.0.13 and 17.0.21
  * backports) or Android's Conscrypt. JCA's "ML-DSA" Signature is the pure FIPS 204 interface with
- * an empty context and no way to pass one, so [MlDsa44] calls it only for an empty context.
+ * an empty context and no way to pass one, so [MlDsaCore] calls it only for an empty context.
  *
  * Keys go in as RFC 9881's encodings (draft-ietf-lamps-dilithium-certificates): the public key as
- * an X.509 SubjectPublicKeyInfo around the raw 1,312 bytes, the private key as PKCS#8 in the
- * expandedKey form (the 2,560 bytes). Signing takes the caller's rnd through [GivenBytes] (all
+ * an X.509 SubjectPublicKeyInfo around the raw bytes, the private key as PKCS#8 in the
+ * expandedKey form. Signing takes the caller's rnd through [GivenBytes] (all
  * zero for the deterministic variant), so it is Sign_internal with the same rnd as the Kotlin
  * code. Conscrypt takes only seed-form private keys and draws rnd itself, so it can verify but
  * not sign here; OpenJDK does both.
  */
-internal class JcaMlDsa44 private constructor(
+internal class JcaMlDsa private constructor(
+    private val parameters: Parameters,
     private val provider: Provider,
 ) : MlDsaBackend {
     private var canSign = false
@@ -86,7 +103,7 @@ internal class JcaMlDsa44 private constructor(
 
     private fun importPrivate(sk: ByteArray): JcaKey {
         // PKCS8EncodedKeySpec keeps a copy of its own, which nothing can wipe; ours is wiped.
-        val der = PKCS8_EXPANDED + sk
+        val der = parameters.pkcs8Expanded + sk
         try {
             return JcaKey(KeyFactory.getInstance("ML-DSA", provider).generatePrivate(PKCS8EncodedKeySpec(der)))
         } finally {
@@ -94,7 +111,7 @@ internal class JcaMlDsa44 private constructor(
         }
     }
 
-    private fun importPublic(pk: ByteArray): JcaKey = JcaKey(KeyFactory.getInstance("ML-DSA", provider).generatePublic(X509EncodedKeySpec(X509 + pk)))
+    private fun importPublic(pk: ByteArray): JcaKey = JcaKey(KeyFactory.getInstance("ML-DSA", provider).generatePublic(X509EncodedKeySpec(parameters.x509 + pk)))
 
     private fun signWith(
         key: PlatformKey,
@@ -107,7 +124,7 @@ internal class JcaMlDsa44 private constructor(
         signer.initSign(privateKey, random)
         signer.update(message)
         val signature = signer.sign()
-        return signature.takeIf { random.allUsed && it.size == MlDsa44.SIGNATURE_SIZE }
+        return signature.takeIf { random.allUsed && it.size == parameters.signatureSize }
     }
 
     private fun verifyWith(
@@ -129,19 +146,19 @@ internal class JcaMlDsa44 private constructor(
      * [JcaCheckVectors], so no Kotlin ML-DSA runs here. True when either passed.
      */
     private fun check(): Boolean {
-        val privateKey = JcaCheckVectors.mlDsaPrivateKey()
+        val privateKey = parameters.answers.privateKey()
         val message = JcaCheckVectors.mlDsaMessage()
-        val deterministic = JcaCheckVectors.mlDsaDeterministicSignature()
+        val deterministic = parameters.answers.deterministicSignature()
 
         canSign =
             detectOrNull {
                 val key = importPrivate(privateKey)
                 signWith(key, message, ByteArray(32))?.contentEquals(deterministic) == true &&
-                    signWith(key, message, JcaCheckVectors.mlDsaRnd())?.let(JcaCheckVectors::sha256)?.contentEquals(JcaCheckVectors.mlDsaHedgedSha256) == true
+                    signWith(key, message, JcaCheckVectors.mlDsaRnd())?.let(JcaCheckVectors::sha256)?.contentEquals(parameters.answers.hedgedSha256) == true
             } == true
         canVerify =
             detectOrNull {
-                val key = importPublic(JcaCheckVectors.mlDsaPublicKey())
+                val key = importPublic(parameters.answers.publicKey())
                 val flipped = deterministic.copyOf().also { it[500] = (it[500].toInt() xor 1).toByte() }
                 verifyWith(key, message, deterministic) == true &&
                     verifyWith(key, message, flipped) == false &&
@@ -158,35 +175,43 @@ internal class JcaMlDsa44 private constructor(
                 if (canVerify) add("verify")
             }
 
-    companion object {
-        // RFC 9881's SubjectPublicKeyInfo and PKCS#8 expandedKey form for id-ml-dsa-44
-        // (2.16.840.1.101.3.4.3.17), each followed by the raw key bytes.
-        private val X509 = hexBytes("30820532300b06096086480165030403110382052100")
-        private val PKCS8_EXPANDED = hexBytes("30820a18020100300b060960864801650304031104820a0404820a00")
+    /**
+     * What differs between the parameter sets: the signature's size, the encodings and the Kotlin
+     * code's [answers]. [x509] is RFC 9881's SubjectPublicKeyInfo and [pkcs8Expanded] its PKCS#8
+     * expandedKey form, each up to the raw key bytes that follow.
+     */
+    internal enum class Parameters(
+        val signatureSize: Int,
+        val x509: ByteArray,
+        val pkcs8Expanded: ByteArray,
+        val answers: JcaCheckVectors.MlDsaAnswers,
+    ) {
+        /** id-ml-dsa-44, 2.16.840.1.101.3.4.3.17. */
+        ML_DSA_44(
+            MlDsa44.SIGNATURE_SIZE,
+            x509 = hexBytes("30820532300b06096086480165030403110382052100"),
+            pkcs8Expanded = hexBytes("30820a18020100300b060960864801650304031104820a0404820a00"),
+            JcaCheckVectors.MlDsa44Answers,
+        ),
 
-        /**
-         * The providers worth calling, by how they compare with the Kotlin implementation:
-         * OpenJDK's SUN from Java 21, 1.3-2x faster than the Kotlin code on 21.0.13 and 25
-         * (BENCHMARKS.md), but not on 17.0.21, whose older JIT makes it no faster; Android's
-         * platform Conscrypt and a bundled one (BoringSSL). Each still has to pass [check].
-         */
-        private val CANDIDATES =
-            listOf(
-                "SUN" to { javaFeatureVersion >= 21 },
-                "AndroidOpenSSL" to { true },
-                "Conscrypt" to { true },
-            )
+        /** id-ml-dsa-87, 2.16.840.1.101.3.4.3.19. */
+        ML_DSA_87(
+            MlDsa87.SIGNATURE_SIZE,
+            x509 = hexBytes("30820a32300b060960864801650304031303820a2100"),
+            pkcs8Expanded = hexBytes("30821338020100300b06096086480165030403130482132404821320"),
+            JcaCheckVectors.MlDsa87Answers,
+        ),
+    }
 
-        /** The backend in use; null runs the Kotlin code. Tests may swap it. */
-        @Volatile
-        internal var selected: MlDsaBackend? = null
+    /** One parameter set's backend: each object of it runs [find] when first used. */
+    internal abstract class Selection(
+        private val parameters: Parameters,
+    ) : JcaSelection<MlDsaBackend>() {
+        /** [selected] if it verifies with parsed keys. Only Android's own provider does, so a desktop JDK need not be asked. */
+        val selectedForParsedVerify: MlDsaBackend?
+            get() = selectedUnless(javaFeatureVersion > 0)?.takeIf { it.verifiesParsedKeys }
 
-        init {
-            selected = find()
-        }
-
-        /** The first candidate that is present, worth it, and passes [check]; else null. */
-        fun find(): JcaMlDsa44? =
+        override fun find(): JcaMlDsa? =
             detectOrNull {
                 CANDIDATES.firstNotNullOfOrNull { (name, worthIt) ->
                     Security.getProvider(name)?.takeIf { worthIt() }?.let { forProvider(it) }
@@ -194,6 +219,21 @@ internal class JcaMlDsa44 private constructor(
             }
 
         /** The backend over [provider] with the operations that passed [check], or null if none did. */
-        fun forProvider(provider: Provider): JcaMlDsa44? = detectOrNull { JcaMlDsa44(provider).takeIf { it.check() } }
+        fun forProvider(provider: Provider): JcaMlDsa? = detectOrNull { JcaMlDsa(parameters, provider).takeIf { it.check() } }
+    }
+
+    private companion object {
+        /**
+         * The providers worth calling, by how they compare with the Kotlin implementation:
+         * OpenJDK's SUN from Java 21, 1.3-2x faster than the Kotlin code on 21.0.13 and 25
+         * (BENCHMARKS.md), but not on 17.0.21, whose older JIT makes it no faster; Android's
+         * platform Conscrypt and a bundled one (BoringSSL). Each still has to pass [check].
+         */
+        val CANDIDATES =
+            listOf(
+                "SUN" to { javaFeatureVersion >= 21 },
+                "AndroidOpenSSL" to { true },
+                "Conscrypt" to { true },
+            )
     }
 }

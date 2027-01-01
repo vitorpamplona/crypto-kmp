@@ -43,8 +43,10 @@ import com.vitorpamplona.crypto.mldsa.MlDsaPoly.Q
  * To sign or verify many times with one key, parse it once: [PrivateKey.fromBytes] and
  * [PublicKey.fromBytes] keep the key, decoded and with its matrix A expanded on the first call
  * that needs them, and the [sign] and [verify] overloads that take them skip that work on every
- * later call. The byte-array calls parse a key and run the same code. Every target runs the
- * Kotlin code.
+ * later call. Where the platform's ML-DSA runs instead (OpenJDK from Java 21, Android's
+ * Conscrypt for verification; an empty context only), a parsed private key keeps the provider's
+ * own key object, made on its first call, and OpenJDK verifies only byte-array keys: with a
+ * parsed one the Kotlin code is faster. The bytes are the same.
  */
 public object MlDsa87 {
     public const val SEED_SIZE: Int = 32
@@ -55,7 +57,7 @@ public object MlDsa87 {
 
     /** The operations; internal so that tests reach FIPS 204's internal and external-mu interfaces. */
     internal val core =
-        MlDsaCore("ML-DSA-87", k = 8, l = 7, tau = 60, gamma1Bits = 19, gamma2 = (Q - 1) / 32, omega = 75, cTildeBytes = 64) { null }
+        MlDsaCore("ML-DSA-87", k = 8, l = 7, tau = 60, gamma1Bits = 19, gamma2 = (Q - 1) / 32, omega = 75, cTildeBytes = 64, { platformMlDsa87 }, { platformMlDsa87ForParsedVerify })
 
     /** A new key pair from 32 fresh random bytes. */
     public fun generateKeyPair(): MlDsaKeyPair = core.generateKeyPair()
@@ -112,7 +114,9 @@ public object MlDsa87 {
      * the NTT domain, and the matrix A-hat expanded from rho, each made on the first [verify]
      * that needs it (one that fails early, on a malformed signature, makes
      * no A-hat), so later ones skip them. Expanded, it holds 64 polynomials of 256 `Int`s
-     * (64 KiB: A-hat is 56 of them) beside its 2,592-byte encoding. Public data: share it
+     * (64 KiB: A-hat is 56 of them) beside its 2,592-byte encoding. Where the platform's ML-DSA
+     * is in use for parsed keys (an Android provider; OpenJDK's is slower here than the Kotlin
+     * code), it keeps that provider's key object instead, made on the first [verify]. Public data: share it
      * between threads freely, and two keys with the same encoding are equal.
      */
     public class PublicKey internal constructor(
@@ -139,10 +143,12 @@ public object MlDsa87 {
      * to the NTT domain and the matrix A-hat expanded from rho on the first [sign],
      * so later ones skip them. Expanded, it holds 79 polynomials of 256 `Int`s (79 KiB:
      * A-hat is 56 of them, s1-hat, s2-hat and t0-hat 23) beside a copy of its 4,896-byte
-     * encoding.
+     * encoding; where the platform's ML-DSA signs (OpenJDK from Java 21) it makes none of them
+     * and keeps that provider's key object instead, made on the first [sign].
      *
      * It holds secrets: [wipe] (or [close], for `use { }`) zeroes s1-hat, s2-hat and t0-hat
-     * (where they were made), K and the encoding, after which [sign] and [toByteArray] throw
+     * (where they were made), K and the encoding and drops (and, where the provider can,
+     * destroys) the provider's key object, after which [sign] and [toByteArray] throw
      * [IllegalStateException]. Signatures may be made on several threads at once; [wipe] must
      * not race them. Two keys are equal only when they are the same object.
      */

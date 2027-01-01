@@ -23,7 +23,12 @@ package com.vitorpamplona.crypto
 import com.vitorpamplona.crypto.curve25519.JcaX25519
 import com.vitorpamplona.crypto.curve25519.X25519
 import com.vitorpamplona.crypto.mldsa.MlDsa44
+import com.vitorpamplona.crypto.mldsa.MlDsa87
+import com.vitorpamplona.crypto.mldsa.MlDsaCore
+import com.vitorpamplona.crypto.mlkem.MlKem1024
 import com.vitorpamplona.crypto.mlkem.MlKem768
+import com.vitorpamplona.crypto.mlkem.MlKemEncapsulation
+import com.vitorpamplona.crypto.mlkem.MlKemKeyPair
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -33,28 +38,47 @@ class JcaCheckVectorsTest {
     @Test
     fun mlKemAnswersAreTheKotlinCodes() {
         KotlinOnly.run {
+            val m = JcaCheckVectors.mlKemRandomness()
             val pair = MlKem768.keyPairFromSeed(JcaCheckVectors.mlKemSeed())
-            assertContentEquals(pair.decapsulationKey, JcaCheckVectors.mlKemDecapsulationKey())
-            val e = MlKem768.encapsulate(pair.encapsulationKey, JcaCheckVectors.mlKemRandomness())
-            assertContentEquals(e.ciphertext, JcaCheckVectors.mlKemCiphertext())
-            assertContentEquals(JcaCheckVectors.sha256(e.sharedSecret), JcaCheckVectors.mlKemSharedSecretSha256)
-            val tampered = e.ciphertext.copyOf().also { it[100] = (it[100].toInt() xor 4).toByte() }
-            assertContentEquals(JcaCheckVectors.sha256(MlKem768.decapsulate(pair.decapsulationKey, tampered)), JcaCheckVectors.mlKemRejectedSha256)
+            checkMlKem(JcaCheckVectors.MlKem768Answers, pair, MlKem768.encapsulate(pair.encapsulationKey, m), MlKem768::decapsulate)
+            val pair1024 = MlKem1024.keyPairFromSeed(JcaCheckVectors.mlKemSeed())
+            checkMlKem(JcaCheckVectors.MlKem1024Answers, pair1024, MlKem1024.encapsulate(pair1024.encapsulationKey, m), MlKem1024::decapsulate)
         }
+    }
+
+    private fun checkMlKem(
+        answers: JcaCheckVectors.MlKemAnswers,
+        pair: MlKemKeyPair,
+        e: MlKemEncapsulation,
+        decapsulate: (ByteArray, ByteArray) -> ByteArray,
+    ) {
+        assertContentEquals(pair.decapsulationKey, answers.decapsulationKey())
+        assertContentEquals(e.ciphertext, answers.ciphertext())
+        assertContentEquals(JcaCheckVectors.sha256(e.sharedSecret), answers.sharedSecretSha256)
+        val tampered = e.ciphertext.copyOf().also { it[100] = (it[100].toInt() xor 4).toByte() }
+        assertContentEquals(JcaCheckVectors.sha256(decapsulate(pair.decapsulationKey, tampered)), answers.rejectedSha256)
     }
 
     @Test
     fun mlDsaAnswersAreTheKotlinCodes() {
         KotlinOnly.run {
-            val pair = MlDsa44.keyPairFromSeed(JcaCheckVectors.mlDsaSeed())
-            assertContentEquals(pair.privateKey, JcaCheckVectors.mlDsaPrivateKey())
-            assertContentEquals(pair.publicKey, JcaCheckVectors.mlDsaPublicKey())
-            val message = JcaCheckVectors.mlDsaMessage()
-            assertContentEquals(MlDsa44.sign(pair.privateKey, message, deterministic = true), JcaCheckVectors.mlDsaDeterministicSignature())
-            // M' = 0 || |ctx| = 0 || M (FIPS 204 Algorithm 2).
-            val hedged = MlDsa44.core.signInternal(pair.privateKey, byteArrayOf(0, 0) + message, JcaCheckVectors.mlDsaRnd())
-            assertContentEquals(JcaCheckVectors.sha256(hedged), JcaCheckVectors.mlDsaHedgedSha256)
+            checkMlDsa(JcaCheckVectors.MlDsa44Answers, MlDsa44.core)
+            checkMlDsa(JcaCheckVectors.MlDsa87Answers, MlDsa87.core)
         }
+    }
+
+    private fun checkMlDsa(
+        answers: JcaCheckVectors.MlDsaAnswers,
+        core: MlDsaCore,
+    ) {
+        val pair = core.keyPairFromSeed(JcaCheckVectors.mlDsaSeed())
+        assertContentEquals(pair.privateKey, answers.privateKey())
+        assertContentEquals(pair.publicKey, answers.publicKey())
+        val message = JcaCheckVectors.mlDsaMessage()
+        assertContentEquals(core.sign(pair.privateKey, message, ByteArray(0), deterministic = true), answers.deterministicSignature())
+        // M' = 0 || |ctx| = 0 || M (FIPS 204 Algorithm 2).
+        val hedged = core.signInternal(pair.privateKey, byteArrayOf(0, 0) + message, JcaCheckVectors.mlDsaRnd())
+        assertContentEquals(JcaCheckVectors.sha256(hedged), answers.hedgedSha256)
     }
 
     @Test

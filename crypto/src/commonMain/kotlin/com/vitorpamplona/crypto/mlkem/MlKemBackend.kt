@@ -62,6 +62,13 @@ internal interface MlKemBackend {
      * right size unchecked, and the Kotlin code, which throws, answers when it returns null.
      */
     val checksKeys: Boolean get() = false
+
+    /**
+     * Whether calls with a parsed [MlKemPublicKey] or [MlKemSecretKey] go to the backend too. The
+     * Kotlin code runs those without expanding A, so a backend that expands it on every call can
+     * be no faster there, and then says false; the byte-array and seed calls use it either way.
+     */
+    val takesParsedKeys: Boolean get() = true
 }
 
 /** [encapsulate] with a key parsed for this call. Sizes are checked; §7.2 is, unless [MlKemBackend.checksKeys]. */
@@ -78,3 +85,9 @@ internal fun MlKemBackend.decapsulate(
 
 /** JCA's ML-KEM-768 on the JVM where it is present, agrees and is faster; null runs Kotlin. */
 internal expect val platformMlKem768: MlKemBackend?
+
+/** JCA's ML-KEM-1024 on the same terms as [platformMlKem768]. */
+internal expect val platformMlKem1024: MlKemBackend?
+
+/** [platformMlKem1024] if it takes parsed keys; null, without loading or checking it, where that is known not to. */
+internal expect val platformMlKem1024ForParsedKeys: MlKemBackend?

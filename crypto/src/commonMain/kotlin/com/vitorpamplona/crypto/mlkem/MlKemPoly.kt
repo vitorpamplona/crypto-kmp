@@ -509,33 +509,32 @@ internal object MlKemPoly {
         seed: ByteArray,
         nonce: Int,
     ) {
+        val prf = Shake.shake256()
         val buf = ByteArray(NOISE_BYTES)
         try {
-            getNoiseEta2(r, seed, nonce, buf)
+            getNoiseEta2(r, seed, nonce, prf, buf)
         } finally {
+            prf.reset()
             buf.fill(0)
         }
     }
 
     /**
-     * [getNoiseEta2] into the caller's [NOISE_BYTES]-byte [buf], so the several calls of one
-     * operation allocate it once (on Node.js a new array over 64 bytes costs 1-2 µs in a loop of
-     * them). [buf] holds PRF output afterwards: the caller wipes it when done. The sponge, which
-     * held the seed, is still made and wiped per call.
+     * [getNoiseEta2] on the caller's SHAKE256 [prf] (reset first) and [NOISE_BYTES]-byte [buf], so
+     * the several calls of one operation allocate them once (on Node.js a new array over 64 bytes
+     * costs 1-2 µs in a loop of them). Both hold secrets afterwards: the caller resets and wipes
+     * them when done.
      */
     fun getNoiseEta2(
         r: IntArray,
         seed: ByteArray,
         nonce: Int,
+        prf: Shake,
         buf: ByteArray,
     ) {
-        val prf = Shake.shake256()
-        try {
-            prf.update(seed).update(nonce).squeeze(buf, 0, NOISE_BYTES)
-            cbd2(r, buf)
-        } finally {
-            prf.reset()
-        }
+        prf.reset()
+        prf.update(seed).update(nonce).squeeze(buf, 0, NOISE_BYTES)
+        cbd2(r, buf)
     }
 
     /** SampleNTT(rho || x || y) from SHAKE128, by rejection: public input only. */
@@ -544,22 +543,19 @@ internal object MlKemPoly {
         rho: ByteArray,
         x: Int,
         y: Int,
-    ): Unit = sampleNtt(r, rho, x, y, ByteArray(XOF_BLOCK_BYTES))
+    ): Unit = sampleNtt(r, rho, x, y, Shake.shake128(), ByteArray(XOF_BLOCK_BYTES))
 
-    /** [sampleNtt] reading through the caller's [XOF_BLOCK_BYTES]-byte [buf], so A's k * k polynomials allocate it once. */
+    /** [sampleNtt] on the caller's SHAKE128 [xof] (reset first) and [XOF_BLOCK_BYTES]-byte [buf], so A's k * k polynomials allocate them once. */
     fun sampleNtt(
         r: IntArray,
         rho: ByteArray,
         x: Int,
         y: Int,
+        xof: Shake,
         buf: ByteArray,
     ) {
-        val xof =
-            Shake
-                .shake128()
-                .update(rho)
-                .update(x)
-                .update(y)
+        xof.reset()
+        xof.update(rho).update(x).update(y)
         var ctr = 0
         while (ctr < N) {
             xof.squeeze(buf, 0, XOF_BLOCK_BYTES)

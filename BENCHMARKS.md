@@ -80,6 +80,8 @@ libraries agree on the bytes; the only Android numbers here yet are Argon2id's, 
 
 ### P-256 ECDH
 
+The curve code is faster now: see "Level 5 and the NIST curves: less time and less garbage".
+
 Measured separately, after the rest (same machine and settings), as P-256 arrived later: µs per
 operation for a shared secret and for a public key, against JCA (SunEC), Bouncy Castle 1.83 (its
 specialised `secp256r1`), noble 2.4 and node:crypto. Every library returns the same bytes.
@@ -103,6 +105,8 @@ noble on the shared secret, for the reason the other curves are: eight 32-bit li
 emulated `Long`s. Wasm is ahead of noble on both.
 
 ### P-384 ECDH
+
+The curve code is faster now: see "Level 5 and the NIST curves: less time and less garbage".
 
 Measured separately, on another machine (Apple M4, macOS; JetBrains Runtime 25.0.4.1), so its times
 don't compare with the tables above: µs per operation, 3 warm-up and 5 measured half-second
@@ -202,10 +206,8 @@ measured yet.
 3. **JVM Curve25519: close the 1.3-2.1× gap to Bouncy Castle.** Ed25519 signing is the widest:
    Bouncy Castle's fixed-base multiplication is a precomputed comb, ours a ref10-style
    table; profile before choosing.
-4. **P-256:** Jacobian doubling for the shared secret (8 field multiplies to the complete
-   formula's 13; safe once the scalar is recoded so the running point is never the identity),
-   squaring by symmetry (about a third fewer limb products), and on Kotlin/JS a field over
-   `Int` or `Double` limbs rather than `Long`. On Android, measure BoringSSL's ECDH (AndroidOpenSSL) with
+4. **P-256:** on Kotlin/JS, a field over `Int` limbs rather than `Long`, as `P384Field13` has: that
+   made P-384 76 times faster there. Jacobian doubling is done. On Android, measure BoringSSL's ECDH (AndroidOpenSSL) with
    `:benchmark-android` before deciding whether to route to it, as ChaCha20-Poly1305 does.
 5. **Web guidance:** prefer `wasmJs` for anything on a hot path, which the README now says.
 
@@ -275,7 +277,7 @@ update the JCA column is empty. Bouncy Castle is 1.87 (MIT), the latest, whose H
 
 The table above is crypto-kmp's own Kotlin code. From Java 21, crypto-kmp now hands ML-KEM-768
 encapsulation and decapsulation and ML-DSA-44 signing and verification (empty context) to
-OpenJDK's SunJCE and SUN, through `JcaMlKem768` and `JcaMlDsa44`, and X-Wing's ML-KEM half with
+OpenJDK's SunJCE and SUN, through `JcaMlKem768` and `JcaMlDsa44` (ML-KEM-1024 and ML-DSA-87 followed later), and X-Wing's ML-KEM half with
 them (AGENTS.md, "Prefer the platform's implementation"). The same `jvmPqBenchmark`, at 712d866
 (before) and on this branch (after), run on 2026-12-17 from 14:42 to 19:05 UTC on the same
 machine, one run at a time with the build lock held. The 1-minute load at the start and end of
@@ -659,7 +661,8 @@ parsed `EncapsulationKey` or `DecapsulationKey`.
 | Kotlin/Wasm, encapsulate, prepared | 34.4 | — | — | — | — |
 | Kotlin/Wasm, decapsulate, prepared | 49.3 | — | — | — | — |
 
-ML-KEM-1024 is Kotlin on every platform, with no JCA backend yet: on the JVM that is level with
+These are the Kotlin code's times; OpenJDK's now takes the byte-array calls ("Level 5 and the NIST
+curves: less time and less garbage"). On the JVM the Kotlin code is level with
 Bouncy Castle and 1.5-2.1× behind SunJCE. Kotlin/JS is 1.8× behind noble, and Wasm within 1.12× of it.
 ML-KEM-768 runs on the same core now. Before and after that change, on the Kotlin code (JCA off),
 it measured 0.99-1.01× on the JVM, 0.96-1.03× on Kotlin/JS and Wasm, and 0.99-1.00× on the phone.
@@ -697,7 +700,8 @@ from the seed. "Prepared" takes a parsed `PrivateKey` or `PublicKey`.
 | Kotlin/Wasm, sign, prepared | 407 | — | — | — | — |
 | Kotlin/Wasm, verify, prepared | 57.2 | — | — | — | — |
 
-ML-DSA-87 is Kotlin on every platform, with no JCA backend yet: on the JVM that is within 1.07× of
+These are the Kotlin code's times; OpenJDK's now signs, and verifies with a byte-array key ("Level 5
+and the NIST curves: less time and less garbage"). On the JVM the Kotlin code is within 1.07× of
 Bouncy Castle and 1.6-2.1× behind SUN. Kotlin/JS is 1.7-1.8× behind noble; Wasm is 1.3× behind it
 on signing and takes 0.93× its time on the rest. A parsed public key saves most of a verification,
 which is expanding the matrix A. The signing rows are the noisiest (up to ±9% on the JVM): how often
@@ -755,8 +759,82 @@ with HKDF-SHA256 and AES-128-GCM, against Bouncy Castle 1.87.
 
 P-384 is most of the time on every platform. Open takes the 32-byte seed and derives both key pairs
 from it on every call, while Bouncy Castle keeps the expanded keys; the overload that takes an
-`MlKem1024P384.PrivateKey` skips that too (not measured here). On Kotlin/JS a message takes 0.15 s:
-use Wasm there.
+`MlKem1024P384.PrivateKey` skips that too (not measured here). These times are from before the P-384 work of "Level 5 and the NIST curves: less time and less
+garbage", which halves them on the JVM and takes Kotlin/JS's 0.15 s to a few milliseconds.
+
+### Level 5 and the NIST curves: less time and less garbage
+
+What P-384, P-256, ML-KEM-1024, ML-DSA-87 and the HPKE suites on them gained after the sections
+above were written, whose crypto-kmp columns are from before it. Run on 2027-01-01 on a shared
+4-vCPU Intel Xeon at 2.8 GHz, OpenJDK 21.0.13 and Node.js 22.24, so the times compare with each
+other and not with the tables above. Before is bebacd2. Times are µs per operation and bytes are
+what JMH's `-prof gc` counts allocated per operation, in short runs (half-second iterations): allow
+10% on a time, more on the HPKE with MLKEM1024-P384 rows. Bytes barely vary.
+
+| JVM | Before, µs | After, µs | Before, bytes | After, bytes |
+|---|---:|---:|---:|---:|
+| P-384 shared secret | 1,336 | 576 | 494,749 | 5,433 |
+| P-384 public key | 602 | 249 | 195,345 | 2,147 |
+| P-256 shared secret | 505 | 356 | 218,096 | 5,605 |
+| P-256 public key | 225 | 154 | 84,092 | 1,850 |
+| ML-KEM-1024 key pair from seed | 79.9 | 77.3 | 47,249 | 28,777 |
+| ML-KEM-1024 encapsulate | 84.0 | 60.2 (JCA) | 38,434 | 63,673 |
+| ML-KEM-1024 decapsulate | 108 | 77.4 (JCA) | 48,218 | 63,121 |
+| ML-KEM-1024 encapsulate, prepared | 43.2 | 43.9 | 10,983 | 8,945 |
+| ML-KEM-1024 decapsulate, prepared | 63.9 | 64.2 | 16,481 | 10,225 |
+| ML-DSA-87 key pair from seed | 266 | 255 | 109,900 | 29,164 |
+| ML-DSA-87 sign | 825 | 493 (JCA) | 140,133 | 285,821 |
+| ML-DSA-87 verify | 275 | 232 (JCA) | 90,340 | 179,031 |
+| ML-DSA-87 sign, prepared | 475 | 477 (JCA) | 50,707 | 254,747 |
+| ML-DSA-87 verify, prepared | 68.3 | 69.1 | 19,777 | 12,497 |
+| HPKE ML-KEM-1024 DeriveKeyPair | 84 | 52.2 (JCA) | 44,793 | 43,409 |
+| HPKE ML-KEM-1024 seal | 100 | 83.2 (JCA) | 52,282 | 77,562 |
+| HPKE ML-KEM-1024 open | 157 | 142 (JCA) | 72,866 | 82,522 |
+| HPKE MLKEM1024-P384 DeriveKeyPair | 693 | 329 | 242,394 | 30,437 |
+| HPKE MLKEM1024-P384 seal | 2,108 | 1,020 | 748,429 | 45,948 |
+| HPKE MLKEM1024-P384 open | 2,150 | 1,039 | 766,651 | 71,363 |
+
+- **The curves.** Doublings run in Jacobian coordinates (8 products, where the complete formula
+  takes 13), scalars in signed digits, and public keys on a wider comb. P-384's field has 14 limbs
+  of 28 bits with the additions left uncarried, and one set of field elements serves a whole scalar
+  multiplication, which is where the garbage went.
+- **OpenJDK's ML-KEM-1024 and ML-DSA-87** (`JcaMlKem1024`, `JcaMlDsa87`) take the byte-array calls
+  and ML-DSA-87's prepared signing, as they do for the smaller sets. They trade memory for time:
+  OpenJDK allocates 2-8 times what the Kotlin code would. With a parsed key, its ML-KEM-1024
+  expands the 16 polynomials of A on every call, so it is no faster than the Kotlin code at
+  decapsulating (63.1 to 64.0 µs on JDK 21, 65.3 to 63.2 on JDK 25) and slower at encapsulating
+  (53.6 to 43.5, 55.0 to 42.8), for four times the allocation: parsed keys stay on Kotlin. Its
+  prepared ML-DSA-87 signing is level here; on the Apple M4 of "ML-DSA-87" above, JCA signed in 154 µs
+  to the prepared Kotlin code's 225.
+- **The Kotlin code**, which the other targets, Java 17 and everything OpenJDK refuses run, no longer
+  holds A for a key used once: it samples a row at a time. At the same speed it allocates 19,754 bytes
+  to encapsulate with ML-KEM-1024 (38,434 before), 25,345 to decapsulate (48,218) and 23,316 to verify
+  with ML-DSA-87 (90,340); signing, which needs A for every attempt, went only to 132,651 (140,133).
+- **MLKEM1024-P384 stays on the Kotlin ML-KEM.** OpenJDK's was 25 µs faster alone, but next to P-384
+  the pair measured 1,002 µs to encapsulate against 908: P-384 itself ran a tenth slower in a process
+  that used OpenJDK's AVX-512 ML-KEM, and not with `-XX:UseAVX=2`.
+
+The other targets, in µs, as the best of eight 0.2 s runs on the web and the mean of three 0.7 s
+iterations on Linux:
+
+| | Kotlin/JS before | after | Kotlin/Wasm before | after | linuxX64 before | after |
+|---|---:|---:|---:|---:|---:|---:|
+| P-384 shared secret | 193,701 | 2,550 | 5,854 | 1,426 | 1,561 | 559 |
+| P-384 public key | 89,398 | 1,140 | 2,608 | 604 | 712 | 242 |
+| P-256 shared secret | 74,794 | 72,318 | 1,724 | 1,122 | 577 | 383 |
+| ML-KEM-1024 key pair | 259 | 235 | 304 | 300 | 94.3 | 92.6 |
+| ML-KEM-1024 encapsulate | 267 | 246 | 345 | 340 | 101 | 98.2 |
+| ML-KEM-1024 decapsulate | 317 | 301 | 448 | 447 | 129 | 124 |
+| ML-DSA-87 key pair | 919 | 886 | 893 | 879 | 313 | 300 |
+| ML-DSA-87 sign | 1,765 | 1,766 | 2,680 | 2,679 | 922 | 925 |
+| ML-DSA-87 verify | 891 | 866 | 925 | 932 | 322 | 310 |
+| MLKEM1024-P384 encapsulate | 289,887 | 3,997 | 8,875 | 2,405 | — | — |
+
+On Kotlin/JS P-384 is 76-78 times faster, on a field of 30 limbs of 13 bits whose products fit an
+`Int` (`P384Field13`), with no emulated `Long`. P-256 there still has `Long` limbs, and is now 28
+times slower than P-384. Argon2id did not change: loading and storing each quarter-round's four words
+in memory rather than holding 16 locals took about a tenth off on the JVM, but added 24% on Wasm and
+nothing on Linux, so it was left out. Android and Apple were not measured.
 
 ### Android and Apple: not measured
 

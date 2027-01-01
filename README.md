@@ -81,9 +81,9 @@ commit it. Version 2.1.1 is on Nostr only; Maven Central has up to 2.1.0 and eve
 | P-384 (secp384r1) ECDH (`P384`) | `ec` | Kotlin | Kotlin | Kotlin | Kotlin |
 | SHA3-256, SHA3-512, SHAKE128, SHAKE256 (FIPS 202; `Shake` for incremental use) | `sha3` | Kotlin | Kotlin | Kotlin | Kotlin |
 | ML-KEM-768 (FIPS 203, `MlKem768`) | `mlkem` | JCA on Java 21+ (encapsulate, decapsulate), else Kotlin, constant-time | Kotlin, constant-time | Kotlin, constant-time | Kotlin, constant-time |
-| ML-KEM-1024 (FIPS 203, `MlKem1024`) | `mlkem` | Kotlin, constant-time | Kotlin, constant-time | Kotlin, constant-time | Kotlin, constant-time |
+| ML-KEM-1024 (FIPS 203, `MlKem1024`) | `mlkem` | JCA on Java 21+ (encapsulate, decapsulate; with a byte-array key, as a parsed key is as fast on Kotlin), else Kotlin, constant-time | Kotlin, constant-time | Kotlin, constant-time | Kotlin, constant-time |
 | ML-DSA-44 (FIPS 204, pure, hedged or deterministic, `MlDsa44`) | `mldsa` | JCA on Java 21+ (sign; verify of a byte-array key, as a parsed key verifies faster on Kotlin; empty context), Android's Conscrypt (verify), else Kotlin, constant-time | Kotlin, constant-time | Kotlin, constant-time | Kotlin, constant-time |
-| ML-DSA-87 (FIPS 204, pure, hedged or deterministic, `MlDsa87`) | `mldsa` | Kotlin, constant-time | Kotlin, constant-time | Kotlin, constant-time | Kotlin, constant-time |
+| ML-DSA-87 (FIPS 204, pure, hedged or deterministic, `MlDsa87`) | `mldsa` | as ML-DSA-44 | Kotlin, constant-time | Kotlin, constant-time | Kotlin, constant-time |
 | X-Wing (draft-connolly-cfrg-xwing-kem-06, `XWing`) | `xwing` | on the ML-KEM and X25519 above | Kotlin | Kotlin | Kotlin |
 | MLKEM1024-P384 (draft-irtf-cfrg-concrete-hybrid-kems, `MlKem1024P384`) | `hybrid` | Kotlin | Kotlin | Kotlin | Kotlin |
 | HPKE base mode (RFC 9180; DHKEM(X25519), X-Wing, ML-KEM-1024 or MLKEM1024-P384, HKDF-SHA256/384/512, AES-GCM, ChaCha20-Poly1305, export-only) | `hpke` | on the above | on the above | on the above | on the above |
@@ -97,10 +97,10 @@ HotSpot compiles both ChaCha20 and Poly1305 to vector instructions (JDK 20+ on a
 Java 17's SunJCE is pure Java and slower than the Kotlin code, so there the Kotlin code runs.
 The provider is picked by name and checked against the Kotlin output once, at first use.
 
-ML-KEM-768 and ML-DSA-44 do the same with OpenJDK's own (SunJCE and SUN, in JDK 24+ and the
-21.0.13 backport), 1.2-2x as fast as the Kotlin code from Java 21 (BENCHMARKS.md); key
+ML-KEM and ML-DSA do the same with OpenJDK's own (SunJCE and SUN, in JDK 24+ and the
+21.0.13 backport), up to 2x as fast as the Kotlin code from Java 21, for more memory (BENCHMARKS.md); key
 generation, an ML-DSA context string and Java 17 (whose 17.0.21 backport is slower) keep the
-Kotlin code, and so do ML-KEM-1024 and ML-DSA-87.
+Kotlin code, and so do ML-KEM-1024 with a parsed key and MLKEM1024-P384.
 X-Wing's ML-KEM half, and through it HPKE's X-Wing suite, runs on the same. X25519 calls Android's
 Conscrypt (BoringSSL) where the device has it, never OpenJDK's, which is slower than the Kotlin
 ladder. Each operation is checked once, at first use, against the Kotlin code's output for fixed

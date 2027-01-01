@@ -53,16 +53,22 @@ public object P384 {
     /** Size of a shared secret: the x-coordinate. */
     public const val SHARED_SECRET_LENGTH: Int = 48
 
-    /** The group and its operations; internal so that tests reach the group law. b and G are in the Montgomery domain. */
+    /** The group and its operations; internal so that tests reach the group law. */
     internal val curve =
         EcCurve(
             name = "P-384",
-            field = P384Field,
-            b = longArrayOf(0x12dcccdL, 0x8870d04L, 0x2ec0811L, 0xd9474c3L, 0xfc429adL, 0x1920022L, 0x7f2209bL, 0x938ae27L, 0x74bee94L, 0x2094e33L, 0x1f41f02L, 0xf9b62b2L, 0xb604fbfL, 0x0008114L),
-            gx = longArrayOf(0x0b5284dL, 0x7565fccL, 0xe383dd0L, 0xe2edd6cL, 0xe6de378L, 0x541b4d6L, 0x79c3afcL, 0xa30eff8L, 0x4868459L, 0xde2b645L, 0x723614eL, 0x13812ffL, 0x2299e15L, 0x003aadcL),
-            gy = longArrayOf(0x3a4fe2bL, 0x3dad200L, 0x9ac2304L, 0xbfa6b4aL, 0x0ccbfa8L, 0x2e83b05L, 0xbade756L, 0xf4ffd98L, 0x3521968L, 0xa840c6cL, 0x2263969L, 0xe9dd800L, 0x25a15c5L, 0x0078abcL),
+            field = p384Field,
+            b = constant("b3312fa7e23ee7e4988e056be3f82d19181d9c6efe8141120314088f5013875ac656398d8a2ed19d2a85c8edd3ec2aef"),
+            gx = constant("aa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab7"),
+            gy = constant("3617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5f"),
             order = "ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973",
         )
+
+    /** A field element from SEC 2's big-endian hex, in the Montgomery domain, whose R is the field's. */
+    private fun constant(hex: String): IntArray {
+        val bytes = ByteArray(PRIVATE_KEY_LENGTH) { hex.substring(2 * it, 2 * it + 2).toInt(16).toByte() }
+        return p384Field.fromBytes(bytes, 0).also { p384Field.toMontgomery(it, it) }
+    }
 
     /**
      * A new key pair: a private scalar drawn uniformly from [1, n-1] by [RandomInstance], by

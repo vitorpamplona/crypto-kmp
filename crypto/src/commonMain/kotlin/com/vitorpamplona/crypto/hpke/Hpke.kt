@@ -143,7 +143,7 @@ public class Hpke(
     public fun publicKey(privateKey: ByteArray): ByteArray =
         when (kem) {
             HpkeKem.DHKEM_X25519_HKDF_SHA256 -> X25519.publicFromPrivate(privateKey)
-            HpkeKem.ML_KEM_1024 -> MlKem1024.decapsulationKeyFromSeed(privateKey).use { it.encapsulationKey.toByteArray() }
+            HpkeKem.ML_KEM_1024 -> MlKem1024.core.encapsulationKeyFromSeed(privateKey)
             HpkeKem.MLKEM1024_P384 -> MlKem1024P384.publicKey(privateKey)
             HpkeKem.XWING -> XWing.publicKey(privateKey)
         }
@@ -497,7 +497,7 @@ public class Hpke(
             }
 
             HpkeKem.ML_KEM_1024 -> {
-                MlKem1024.decapsulationKeyFromSeed(skR).use { MlKem1024.decapsulate(it, enc) }
+                MlKem1024.core.decapsulateFromSeed(skR, enc)
             }
 
             HpkeKem.MLKEM1024_P384 -> {

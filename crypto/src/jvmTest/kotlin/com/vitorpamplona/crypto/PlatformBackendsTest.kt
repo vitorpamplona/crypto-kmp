@@ -24,11 +24,20 @@ import com.vitorpamplona.crypto.curve25519.JcaX25519
 import com.vitorpamplona.crypto.curve25519.X25519Test
 import com.vitorpamplona.crypto.curve25519.platformX25519
 import com.vitorpamplona.crypto.hpke.HpkeTest
+import com.vitorpamplona.crypto.hybrid.MlKem1024P384Test
+import com.vitorpamplona.crypto.mldsa.JcaMlDsa
 import com.vitorpamplona.crypto.mldsa.JcaMlDsa44
+import com.vitorpamplona.crypto.mldsa.JcaMlDsa87
 import com.vitorpamplona.crypto.mldsa.MlDsa44Test
+import com.vitorpamplona.crypto.mldsa.MlDsa87Test
 import com.vitorpamplona.crypto.mldsa.platformMlDsa44
+import com.vitorpamplona.crypto.mldsa.platformMlDsa87
+import com.vitorpamplona.crypto.mlkem.JcaMlKem
+import com.vitorpamplona.crypto.mlkem.JcaMlKem1024
 import com.vitorpamplona.crypto.mlkem.JcaMlKem768
+import com.vitorpamplona.crypto.mlkem.MlKem1024Test
 import com.vitorpamplona.crypto.mlkem.MlKem768Test
+import com.vitorpamplona.crypto.mlkem.platformMlKem1024
 import com.vitorpamplona.crypto.mlkem.platformMlKem768
 import com.vitorpamplona.crypto.wycheproof.WycheproofTest
 import com.vitorpamplona.crypto.xwing.XWingTest
@@ -69,8 +78,23 @@ import kotlin.test.assertTrue
  * come from AndroidOpenSSL, through this same code (CI's test-android job).
  */
 class PlatformBackendsTest {
+    private companion object {
+        val MLKEM = listOf(JcaMlKem768, JcaMlKem1024)
+        val MLDSA = listOf(JcaMlDsa44, JcaMlDsa87)
+    }
+
     private val shared =
-        arrayOf(MlKem768Test::class.java, MlDsa44Test::class.java, XWingTest::class.java, HpkeTest::class.java, X25519Test::class.java, WycheproofTest::class.java)
+        arrayOf(
+            MlKem768Test::class.java,
+            MlKem1024Test::class.java,
+            MlDsa44Test::class.java,
+            MlDsa87Test::class.java,
+            XWingTest::class.java,
+            MlKem1024P384Test::class.java,
+            HpkeTest::class.java,
+            X25519Test::class.java,
+            WycheproofTest::class.java,
+        )
 
     private fun runShared(label: String) {
         val result = JUnitCore.runClasses(*shared)
@@ -85,12 +109,15 @@ class PlatformBackendsTest {
     @Test
     fun selectsOpenJdkFromJava21AndNoX25519() {
         if (jdkHasPostQuantum && javaFeatureVersion >= 21) {
-            val mlKem = assertIs<JcaMlKem768>(platformMlKem768)
-            assertEquals(setOf("encapsulate", "decapsulate", "decapsulateFromSeed", "generate"), mlKem.operations)
-            assertEquals(setOf("sign", "verify"), assertIs<JcaMlDsa44>(platformMlDsa44).operations)
+            for (mlKem in listOf(platformMlKem768, platformMlKem1024)) {
+                assertEquals(setOf("encapsulate", "decapsulate", "decapsulateFromSeed", "generate"), assertIs<JcaMlKem>(mlKem).operations)
+            }
+            for (mlDsa in listOf(platformMlDsa44, platformMlDsa87)) assertEquals(setOf("sign", "verify"), assertIs<JcaMlDsa>(mlDsa).operations)
         } else {
             assertNull(platformMlKem768)
+            assertNull(platformMlKem1024)
             assertNull(platformMlDsa44)
+            assertNull(platformMlDsa87)
         }
         // SunEC's X25519 is slower than the Kotlin ladder; only Conscrypt's is used.
         assertNull(platformX25519)
@@ -100,7 +127,9 @@ class PlatformBackendsTest {
     fun kotlinOnlyTurnsEveryBackendOffOnThisThread() {
         KotlinOnly.run {
             assertNull(platformMlKem768)
+            assertNull(platformMlKem1024)
             assertNull(platformMlDsa44)
+            assertNull(platformMlDsa87)
             assertNull(platformX25519)
             KotlinOnly.run { assertTrue(KotlinOnly.isActive) }
             assertTrue(KotlinOnly.isActive)
@@ -115,20 +144,20 @@ class PlatformBackendsTest {
 
     @Test
     fun sharedVectorsPassOnEveryJcaProviderOfThisJdk() {
-        val mlKem = JcaMlKem768.selected
-        val mlDsa = JcaMlDsa44.selected
+        val mlKem = MLKEM.map { it.selected }
+        val mlDsa = MLDSA.map { it.selected }
         val x25519 = JcaX25519.selected
         try {
             if (jdkHasPostQuantum) {
-                JcaMlKem768.selected = assertNotNull(JcaMlKem768.forProvider(Security.getProvider("SunJCE")))
-                JcaMlDsa44.selected = assertNotNull(JcaMlDsa44.forProvider(Security.getProvider("SUN")))
+                for (set in MLKEM) set.selected = assertNotNull(set.forProvider(Security.getProvider("SunJCE")))
+                for (set in MLDSA) set.selected = assertNotNull(set.forProvider(Security.getProvider("SUN")))
             }
             // SunEC's X25519, never selected, still goes through the code Conscrypt's takes.
             JcaX25519.selected = assertNotNull(JcaX25519.forProvider(Security.getProvider("SunEC")))
             runShared("JCA")
         } finally {
-            JcaMlKem768.selected = mlKem
-            JcaMlDsa44.selected = mlDsa
+            MLKEM.forEachIndexed { i, set -> set.selected = mlKem[i] }
+            MLDSA.forEachIndexed { i, set -> set.selected = mlDsa[i] }
             JcaX25519.selected = x25519
         }
     }
@@ -136,8 +165,8 @@ class PlatformBackendsTest {
     @Test
     fun aProviderWithoutTheAlgorithmsGivesNoBackend() {
         val empty = object : Provider("Empty", "1", "no algorithms") {}
-        assertNull(JcaMlKem768.forProvider(empty))
-        assertNull(JcaMlDsa44.forProvider(empty))
+        for (set in MLKEM) assertNull(set.forProvider(empty))
+        for (set in MLDSA) assertNull(set.forProvider(empty))
         assertNull(JcaX25519.forProvider(empty))
     }
 
@@ -152,8 +181,8 @@ class PlatformBackendsTest {
                     algorithm: String,
                 ): Service = throw StackOverflowError("from the provider")
             }
-        assertNull(JcaMlKem768.forProvider(throwing))
-        assertNull(JcaMlDsa44.forProvider(throwing))
+        for (set in MLKEM) assertNull(set.forProvider(throwing))
+        for (set in MLDSA) assertNull(set.forProvider(throwing))
         assertNull(JcaX25519.forProvider(throwing))
     }
 
@@ -161,8 +190,44 @@ class PlatformBackendsTest {
     fun openJdkRunsFips203sKeyChecksItself() {
         if (!jdkHasPostQuantum) return
         // So the byte-array calls hand it keys unchecked (MlKemBackend.checksKeys).
-        assertTrue(assertNotNull(JcaMlKem768.forProvider(Security.getProvider("SunJCE"))).checksKeys)
-        assertTrue(assertNotNull(JcaMlKem768.forProvider(Broken())).checksKeys)
+        for (set in MLKEM) {
+            assertTrue(assertNotNull(set.forProvider(Security.getProvider("SunJCE"))).checksKeys)
+            assertTrue(assertNotNull(set.forProvider(Broken())).checksKeys)
+        }
+    }
+
+    @Test
+    fun openJdkLeavesParsedMlKem1024KeysToKotlin() {
+        if (!jdkHasPostQuantum) return
+        val sunJce = Security.getProvider("SunJCE")
+        assertTrue(assertNotNull(JcaMlKem768.forProvider(sunJce)).takesParsedKeys)
+        assertFalse(assertNotNull(JcaMlKem1024.forProvider(sunJce)).takesParsedKeys)
+        // Another provider's code takes them.
+        assertTrue(assertNotNull(JcaMlKem1024.forProvider(Broken())).takesParsedKeys)
+    }
+
+    @Test
+    fun parsedKeysDoNotLoadABackendThatLeavesThemToKotlin() {
+        if (!jdkHasPostQuantum) return
+        // OpenJDK's would take 0.1 s to load and check, for nothing.
+        assertNull(JcaMlKem1024.selectedForParsedKeys)
+        for (set in MLDSA) assertNull(set.selectedForParsedVerify)
+        var looked = 0
+        val selection =
+            object : JcaSelection<String>() {
+                override fun find(): String = "found".also { looked++ }
+
+                fun unless(useless: Boolean) = selectedUnless(useless)
+            }
+        assertNull(selection.unless(true))
+        assertEquals(0, looked)
+        assertEquals("found", selection.unless(false))
+        assertEquals("found", selection.selected)
+        assertEquals(1, looked)
+        selection.selected = "swapped"
+        assertEquals("swapped", selection.unless(true))
+        selection.selected = null
+        assertNull(selection.selected)
     }
 
     @Test
@@ -176,9 +241,9 @@ class PlatformBackendsTest {
         if (!jdkHasPostQuantum) return
         val broken = Broken()
         // Decapsulation gives other bytes: only encapsulation stays (no KeyPairGenerator here).
-        assertEquals(setOf("encapsulate"), assertNotNull(JcaMlKem768.forProvider(broken)).operations)
+        for (set in MLKEM) assertEquals(setOf("encapsulate"), assertNotNull(set.forProvider(broken)).operations)
         // Signatures come out with a bit flipped: only verification stays.
-        assertEquals(setOf("verify"), assertNotNull(JcaMlDsa44.forProvider(broken)).operations)
+        for (set in MLDSA) assertEquals(setOf("verify"), assertNotNull(set.forProvider(broken)).operations)
         val backend = assertNotNull(JcaMlKem768.forProvider(broken))
         assertNull(backend.decapsulationKey(ByteArray(2400)))
     }

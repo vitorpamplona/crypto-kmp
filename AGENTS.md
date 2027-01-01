@@ -19,7 +19,8 @@ anything else) can hash, MAC and encrypt without pulling in a Nostr library.
   (`AESGCM`, `AESCBC`), `chacha` (ChaCha20, Poly1305, ChaCha20-Poly1305, XChaCha20-Poly1305),
   `curve25519` (X25519, Ed25519), `ec` (P-256
   and P-384 ECDH: `P256` and `P384`, over `EcCurve`, the group law both share, and `P256Field` and
-  `P384Field`, room for ECDSA later), `sha3`
+  `P384Field`, room for ECDSA later; `P384Field28` on 28-bit limbs everywhere but Kotlin/JS,
+  `P384Field13` in `portableMain` on 13-bit `Int` limbs there), `sha3`
   (SHA3-256/512, SHAKE128/256 over an unrolled Keccak-f[1600], the `expect class Keccak`:
   `Keccak64` on 25 `Long` lanes everywhere but Kotlin/JS, `Keccak32` in `portableMain` on 50
   bit-interleaved `Int` words there; `digest`'s `KeccakDigest` is the original-padding Bouncy
@@ -40,8 +41,9 @@ anything else) can hash, MAC and encrypt without pulling in a Nostr library.
   `wipe()`, so a prepared call on JCA does not import the key again; a byte-array call destroys
   the provider key it made once done (`useOnce`).
 - Source sets: `jvmAndroid` (JCA, shared by JVM and Android, including `JcaMlKem768`,
-  `JcaMlDsa44` and `JcaX25519`: the actuals of the internal `platformMlKem768`, `platformMlDsa44`
-  and `platformX25519` seams that `MlKem768`, `MlDsa44`, `X25519` and, through `XWingPlatform`,
+  `JcaMlKem1024`, `JcaMlDsa44`, `JcaMlDsa87` and `JcaX25519`: the actuals of the internal
+  `platformMlKem768`, `platformMlKem1024`, `platformMlDsa44`, `platformMlDsa87`
+  and `platformX25519` seams that the ML-KEM and ML-DSA objects, `X25519` and, through `XWingPlatform`,
   `XWing` call first, each over a parsed `PlatformKey`, and `JcaCheckVectors`, the Kotlin code's
   answers their first-use checks compare against, so no Kotlin ML-KEM or ML-DSA runs in a
   check; `JcaCheckVectorsTest` recomputes them); `nonJvmMain` (`AESGCM` over the
@@ -50,8 +52,8 @@ anything else) can hash, MAC and encrypt without pulling in a Nostr library.
   GCM) and `portableMain` (the Kotlin digests, HMAC, AES-CBC and bitsliced `AesGcmKey` for the
   targets with no platform library). `portableMain` is above `linuxMain` (`getrandom`), `jsMain`
   and `wasmJsMain` (`crypto.getRandomValues`); those three bring only their entropy source,
-  `mul64`, `mulHi` and `montgomeryMul`, and their `Keccak` and `Argon2Memory` typealiases
-  (`Keccak32` and `Argon2Memory32` on JS, `Keccak64` and `Argon2Memory64` elsewhere).
+  `mul64`, `mulHi` and `montgomeryMul`, their `Keccak` and `Argon2Memory` typealiases
+  (`Keccak32` and `Argon2Memory32` on JS, `Keccak64` and `Argon2Memory64` elsewhere) and their `p384Field`.
 - `benchmark/` — not published: kotlinx-benchmark against JCA and Bouncy Castle (JVM) and noble,
   TweetNaCl and node:crypto (JS), plus Wasm; results and the improvement list in `BENCHMARKS.md`.
   Its dependencies stay in that module; its tests check every library gives the same bytes.
@@ -112,7 +114,8 @@ anything else) can hash, MAC and encrypt without pulling in a Nostr library.
   provider only when it wins (BoringSSL, or SunJCE with HotSpot's intrinsics) and checks its
   output against Kotlin's first. The post-quantum backends follow it per operation: OpenJDK's
   ML-KEM (SunJCE) and ML-DSA (SUN) from Java 21, 1.2-2x as fast as the Kotlin code, but not on
-  17.0.21, where its backport is slower; Android's Conscrypt for X25519 and ML-DSA
+  17.0.21, where its backport is slower, nor for ML-KEM-1024 with a parsed key (`takesParsedKeys`)
+  or inside MLKEM1024-P384, where it gains nothing and allocates more; Android's Conscrypt for X25519 and ML-DSA
   verification; never SunEC's X25519, which is slower than the Kotlin ladder. Keys go in as their
   RFC 9935, RFC 9881 and RFC 8410 encodings (X25519 as Conscrypt's "raw" keys where it takes
   them) and ML-KEM's m and ML-DSA's rnd through `GivenBytes`; the DER built for them is wiped,
@@ -135,7 +138,10 @@ anything else) can hash, MAC and encrypt without pulling in a Nostr library.
   JDK's. `androidDeviceTest` compiles commonTest (its tree is "test") plus a few Android-only
   checks, and CI's `test-android` job runs it on emulators at API 26 (minSdk) and 34.
 - Code ported from elsewhere keeps its attribution (the AES and GHASH cores are BearSSL's, MIT).
-- JVM target is 17: Quartz targets 17, and a dependency can't need a newer JVM than its user.
+- JVM target is 17: Quartz targets 17, and a dependency can't need a newer JVM than its user. CI,
+  releases and Claude Code's web sessions build and test on JDK 25 (Temurin on Linux, Microsoft's on
+  macOS, JetBrains' in web sessions, as in Quartz). The JVM target's main code compiles with
+  `-Xjdk-release=17`, so a call to an API newer than Java 17 fails the build instead of a consumer's JVM; keep it.
 - Before pushing: `./gradlew spotlessApply`, then
   `./gradlew :crypto:checkKotlinAbi :crypto:jvmTest :crypto:testAndroidHostTest :crypto:linuxX64Test :crypto:jsNodeTest :crypto:wasmJsNodeTest :crypto:compileAppleMainKotlinMetadata :benchmark:jvmTest :benchmark:jsNodeTest`
   (the pre-push hook runs these; `./gradlew installGitHook` installs it). CI also runs the JS and

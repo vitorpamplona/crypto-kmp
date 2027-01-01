@@ -48,6 +48,11 @@ internal class MlDsaCore(
     private val cTildeBytes: Int,
     /** The platform's implementation of this parameter set, asked on every call (tests swap it); null runs Kotlin. */
     private val platform: () -> MlDsaBackend?,
+    /**
+     * [platform]'s backend if it verifies with parsed keys ([MlDsaBackend.verifiesParsedKeys]), else
+     * null: a parameter of its own so that a platform which knows the answer need not load its backend.
+     */
+    private val platformForParsedVerify: () -> MlDsaBackend?,
 ) {
     private val beta = tau * ETA
     private val gamma1 = 1 shl gamma1Bits
@@ -87,65 +92,67 @@ internal class MlDsaCore(
         val key = expanded.copyOfRange(96, 128)
         expanded.fill(0)
 
-        val a = expandA(rho)
+        // A a row at a time: key generation reads each row once. s2, t, t1 and t0 are one polynomial
+        // each, packed before the next is made, so this holds 2 * l + 5 polynomials and no matrix.
+        val sampler = MatrixSampler(rho)
+        val row = Array(l) { IntArray(N) }
+        val pk = ByteArray(publicKeySize)
+        val sk = ByteArray(privateKeySize)
         // One SHAKE256 and block buffer for the k + l secret polynomials, wiped after.
         val xof = Shake.shake256()
         val block = ByteArray(MlDsaPoly.SHAKE256_BLOCK_BYTES)
-        val s1 = Array(l) { IntArray(N).also { p -> MlDsaPoly.uniformEta2(p, rhoPrime, it, xof, block) } }
-        val s2 = Array(k) { IntArray(N).also { p -> MlDsaPoly.uniformEta2(p, rhoPrime, l + it, xof, block) } }
-        xof.reset()
-        block.fill(0)
-        val s1Hat = Array(l) { s1[it].copyOf().also(MlDsaPoly::ntt) }
-
-        val t1 = Array(k) { IntArray(N) }
-        val t0 = Array(k) { IntArray(N) }
+        val s1 = Array(l) { IntArray(N) }
+        val s2 = IntArray(N)
         val t = IntArray(N)
-        for (i in 0 until k) {
-            MlDsaPoly.pointwiseAcc(t, a[i], s1Hat)
-            MlDsaPoly.reduce(t)
-            MlDsaPoly.invNttToMont(t)
-            MlDsaPoly.add(t, t, s2[i])
-            MlDsaPoly.caddq(t)
-            MlDsaPoly.power2round(t1[i], t0[i], t)
-        }
-
-        val pk = ByteArray(publicKeySize)
-        rho.copyInto(pk, 0)
-        for (i in 0 until k) MlDsaPoly.packBits(pk, 32 + i * T1_BYTES, t1[i], 10)
-        val tr = Shake.shake256().update(pk).squeeze(64)
-
-        val sk = ByteArray(privateKeySize)
-        rho.copyInto(sk, 0)
-        key.copyInto(sk, 32)
-        tr.copyInto(sk, 64)
-        // One scratch polynomial for the shifted s1, s2 and t0, wiped with the rest.
+        val t1 = IntArray(N)
+        val t0 = IntArray(N)
+        // The shifted s1, s2 and t0 on their way into sk.
         val packed = IntArray(N)
-        var off = 128
-        for (i in 0 until l) {
-            for (j in 0 until N) packed[j] = ETA - s1[i][j]
-            MlDsaPoly.packBits(sk, off, packed, 3)
-            off += ETA_BYTES
-        }
-        for (i in 0 until k) {
-            for (j in 0 until N) packed[j] = ETA - s2[i][j]
-            MlDsaPoly.packBits(sk, off, packed, 3)
-            off += ETA_BYTES
-        }
-        for (i in 0 until k) {
-            for (j in 0 until N) packed[j] = (1 shl (D - 1)) - t0[i][j]
-            MlDsaPoly.packBits(sk, off, packed, 13)
-            off += T0_BYTES
-        }
+        try {
+            val s2Offset = 128 + l * ETA_BYTES
+            val t0Offset = s2Offset + k * ETA_BYTES
+            for (i in 0 until l) {
+                MlDsaPoly.uniformEta2(s1[i], rhoPrime, i, xof, block)
+                for (j in 0 until N) packed[j] = ETA - s1[i][j]
+                MlDsaPoly.packBits(sk, 128 + i * ETA_BYTES, packed, 3)
+                MlDsaPoly.ntt(s1[i])
+            }
+            rho.copyInto(pk, 0)
+            for (i in 0 until k) {
+                MlDsaPoly.uniformEta2(s2, rhoPrime, l + i, xof, block)
+                for (j in 0 until N) packed[j] = ETA - s2[j]
+                MlDsaPoly.packBits(sk, s2Offset + i * ETA_BYTES, packed, 3)
 
-        packed.fill(0)
-        rhoPrime.fill(0)
-        key.fill(0)
-        t.fill(0)
-        for (p in s1) p.fill(0)
-        for (p in s2) p.fill(0)
-        for (p in s1Hat) p.fill(0)
-        for (p in t0) p.fill(0)
-        return MlDsaKeyPair(pk, sk, seed.copyOf())
+                sampler.sample(row, i)
+                MlDsaPoly.pointwiseAcc(t, row, s1)
+                MlDsaPoly.reduce(t)
+                MlDsaPoly.invNttToMont(t)
+                MlDsaPoly.add(t, t, s2)
+                MlDsaPoly.caddq(t)
+                MlDsaPoly.power2round(t1, t0, t)
+                MlDsaPoly.packBits(pk, 32 + i * T1_BYTES, t1, 10)
+                for (j in 0 until N) packed[j] = (1 shl (D - 1)) - t0[j]
+                MlDsaPoly.packBits(sk, t0Offset + i * T0_BYTES, packed, 13)
+            }
+
+            rho.copyInto(sk, 0)
+            key.copyInto(sk, 32)
+            Shake
+                .shake256()
+                .update(pk)
+                .squeeze(sk, 64, 64)
+            return MlDsaKeyPair(pk, sk, seed.copyOf())
+        } finally {
+            xof.reset()
+            block.fill(0)
+            packed.fill(0)
+            rhoPrime.fill(0)
+            key.fill(0)
+            for (p in s1) p.fill(0)
+            s2.fill(0)
+            t.fill(0)
+            t0.fill(0)
+        }
     }
 
     /** Parses a public key; throws [IllegalArgumentException] for the wrong length. */
@@ -234,7 +241,7 @@ internal class MlDsaCore(
         // A signature of the wrong size is rejected before the key is parsed.
         if (context.size > MAX_CONTEXT_SIZE || publicKey.size != publicKeySize || signature.size != signatureSize) return false
         if (context.isEmpty()) platform()?.verify(publicKey, message, signature)?.let { return it }
-        return verifyKotlin(publicKey(publicKey), message, signature, context)
+        return verifyKotlin(publicKey(publicKey), message, signature, context, keepDecoded = false)
     }
 
     fun verify(
@@ -245,12 +252,12 @@ internal class MlDsaCore(
     ): Boolean {
         if (context.size > MAX_CONTEXT_SIZE || signature.size != signatureSize) return false
         if (context.isEmpty()) {
-            platform()?.takeIf { it.verifiesParsedKeys }?.let { backend ->
+            platformForParsedVerify()?.let { backend ->
                 val handle = publicKey.platform.get(backend) { backend.publicKey(publicKey.encoded) }
                 if (handle != null) backend.verify(handle, message, signature)?.let { return it }
             }
         }
-        return verifyKotlin(publicKey, message, signature, context)
+        return verifyKotlin(publicKey, message, signature, context, keepDecoded = true)
     }
 
     /** [verify] on the Kotlin code, for a [context] of at most 255 bytes. */
@@ -259,7 +266,8 @@ internal class MlDsaCore(
         message: ByteArray,
         signature: ByteArray,
         context: ByteArray,
-    ): Boolean = verifyMu(publicKey, mu(publicKey.tr, 0, message, context), signature)
+        keepDecoded: Boolean,
+    ): Boolean = verifyMu(publicKey, mu(publicKey.tr, 0, message, context), signature, keepDecoded)
 
     /**
      * mu = H(tr || M', 64) with M' = 0 || |ctx| || ctx || M (FIPS 204 Algorithms 2, 3 and 7),
@@ -340,7 +348,7 @@ internal class MlDsaCore(
         val z = Array(l) { IntArray(N) }
         val w1 = Array(k) { IntArray(N) }
         val w0 = Array(k) { IntArray(N) }
-        val h = Array(k) { IntArray(N) }
+        val h = IntArray(N)
         val cp = IntArray(N)
         val w1Packed = ByteArray(k * w1Bytes)
         // ExpandMask's sponge and output, made once for every restart.
@@ -396,27 +404,26 @@ internal class MlDsaCore(
                 if (reject) continue
 
                 for (i in 0 until k) {
-                    MlDsaPoly.pointwise(h[i], cp, s2[i])
-                    MlDsaPoly.invNttToMont(h[i])
-                    MlDsaPoly.sub(w0[i], w0[i], h[i])
+                    MlDsaPoly.pointwise(h, cp, s2[i])
+                    MlDsaPoly.invNttToMont(h)
+                    MlDsaPoly.sub(w0[i], w0[i], h)
                     MlDsaPoly.reduce(w0[i])
                     if (MlDsaPoly.exceedsNorm(w0[i], gamma2 - beta)) reject = true
                 }
                 if (reject) continue
 
+                // w0[i] becomes w0 - c * s2 + c * t0, and then the hints that w1[i] needs with it.
                 for (i in 0 until k) {
-                    MlDsaPoly.pointwise(h[i], cp, t0[i])
-                    MlDsaPoly.invNttToMont(h[i])
-                    MlDsaPoly.reduce(h[i])
-                    if (MlDsaPoly.exceedsNorm(h[i], gamma2)) reject = true
+                    MlDsaPoly.pointwise(h, cp, t0[i])
+                    MlDsaPoly.invNttToMont(h)
+                    MlDsaPoly.reduce(h)
+                    if (MlDsaPoly.exceedsNorm(h, gamma2)) reject = true
+                    MlDsaPoly.add(w0[i], w0[i], h)
                 }
                 if (reject) continue
 
                 var hints = 0
-                for (i in 0 until k) {
-                    MlDsaPoly.add(w0[i], w0[i], h[i])
-                    hints += MlDsaPoly.makeHint(h[i], w0[i], w1[i], gamma2)
-                }
+                for (i in 0 until k) hints += MlDsaPoly.makeHint(w0[i], w0[i], w1[i], gamma2)
                 if (hints > omega) continue
 
                 cTilde.copyInto(sig, 0)
@@ -425,7 +432,7 @@ internal class MlDsaCore(
                     for (j in 0 until N) z[i][j] = gamma1 - z[i][j]
                     MlDsaPoly.packBits(sig, cTildeBytes + i * zBytes, z[i], zBits)
                 }
-                packHints(sig, cTildeBytes + l * zBytes, h)
+                packHints(sig, cTildeBytes + l * zBytes, w0)
                 return sig
             }
         } finally {
@@ -434,7 +441,7 @@ internal class MlDsaCore(
             for (p in z) p.fill(0)
             for (p in w0) p.fill(0)
             for (p in w1) p.fill(0)
-            for (p in h) p.fill(0)
+            h.fill(0)
             cp.fill(0)
             w1Packed.fill(0)
             maskXof.reset()
@@ -449,7 +456,7 @@ internal class MlDsaCore(
         signature: ByteArray,
     ): Boolean {
         if (publicKey.size != publicKeySize) return false
-        return verifyInternal(publicKey(publicKey), messagePrime, signature)
+        return verifyInternal(publicKey(publicKey), messagePrime, signature, keepDecoded = false)
     }
 
     /** ML-DSA.Verify_internal(pk, M', sigma) with a parsed [publicKey]. */
@@ -457,6 +464,7 @@ internal class MlDsaCore(
         publicKey: MlDsaPublicKey,
         messagePrime: ByteArray,
         signature: ByteArray,
+        keepDecoded: Boolean = true,
     ): Boolean {
         val mu =
             Shake
@@ -464,7 +472,7 @@ internal class MlDsaCore(
                 .update(publicKey.tr)
                 .update(messagePrime)
                 .squeeze(64)
-        return verifyMu(publicKey, mu, signature)
+        return verifyMu(publicKey, mu, signature, keepDecoded)
     }
 
     /** Verify_internal from mu (the "external mu" form). */
@@ -474,43 +482,54 @@ internal class MlDsaCore(
         signature: ByteArray,
     ): Boolean {
         if (publicKey.size != publicKeySize || signature.size != signatureSize || mu.size != 64) return false
-        return verifyMu(publicKey(publicKey), mu, signature)
+        return verifyMu(publicKey(publicKey), mu, signature, keepDecoded = false)
     }
 
-    /** Verify_internal from mu with a parsed [publicKey]: t1 and A already in the NTT domain. */
+    /**
+     * Verify_internal from mu with a parsed [publicKey]. Where [keepDecoded], t1 and A are in the NTT
+     * domain in the key, made there on first use. A key parsed for this call alone is used without
+     * it: t1 is decoded and A sampled a row at a time, and neither exists as a whole.
+     */
     fun verifyMu(
         publicKey: MlDsaPublicKey,
         mu: ByteArray,
         signature: ByteArray,
+        keepDecoded: Boolean = true,
     ): Boolean {
         if (signature.size != signatureSize || mu.size != 64) return false
-        val t1 = publicKey.t1Hat
-
         val cTilde = signature.copyOfRange(0, cTildeBytes)
         val z = Array(l) { IntArray(N) }
         for (i in 0 until l) {
             unpackZ(z[i], signature, cTildeBytes + i * zBytes)
             for (j in 0 until N) z[i][j] = gamma1 - z[i][j]
         }
-        val h = Array(k) { IntArray(N) }
-        if (!unpackHints(h, signature, cTildeBytes + l * zBytes)) return false
+        val hints = cTildeBytes + l * zBytes
+        if (!hintsValid(signature, hints)) return false
         for (i in 0 until l) if (MlDsaPoly.exceedsNorm(z[i], gamma1 - beta)) return false
 
         val cp = IntArray(N)
         MlDsaPoly.challenge(cp, cTilde, tau)
-        val a = publicKey.aHat
+        val a = if (keepDecoded) publicKey.aHat else null
+        val t1 = if (keepDecoded) publicKey.t1Hat else null
+        val sampler = if (a == null) MatrixSampler(publicKey.encoded.copyOfRange(0, 32)) else null
+        val row = if (a == null) Array(l) { IntArray(N) } else emptyArray()
+        // t1's polynomial where the key does not hold it, and then the hints of the same row.
+        val p1 = IntArray(N)
         for (p in z) MlDsaPoly.ntt(p)
         MlDsaPoly.ntt(cp)
 
         val w1Packed = ByteArray(k * w1Bytes)
         val w1 = IntArray(N)
         for (i in 0 until k) {
-            MlDsaPoly.pointwiseAcc(w1, a[i], z)
-            MlDsaPoly.subPointwise(w1, cp, t1[i])
+            sampler?.sample(row, i)
+            MlDsaPoly.pointwiseAcc(w1, if (a != null) a[i] else row, z)
+            if (t1 == null) decodeT1(p1, publicKey.encoded, i)
+            MlDsaPoly.subPointwise(w1, cp, if (t1 != null) t1[i] else p1)
             MlDsaPoly.reduce(w1)
             MlDsaPoly.invNttToMont(w1)
             MlDsaPoly.caddq(w1)
-            useHint(w1, w1, h[i])
+            unpackHints(p1, signature, hints, i)
+            useHint(w1, w1, p1)
             packW1(w1Packed, i * w1Bytes, w1)
         }
         val again =
@@ -523,14 +542,18 @@ internal class MlDsaCore(
     }
 
     /** t1-hat = NTT(t1 * 2^d) from a public key's encoding. */
-    fun decodeT1(publicKey: ByteArray): Array<IntArray> =
-        Array(k) {
-            IntArray(N).also { p ->
-                MlDsaPoly.unpackBits(p, publicKey, 32 + it * T1_BYTES, 10)
-                MlDsaPoly.shiftl(p)
-                MlDsaPoly.ntt(p)
-            }
-        }
+    fun decodeT1(publicKey: ByteArray): Array<IntArray> = Array(k) { i -> IntArray(N).also { decodeT1(it, publicKey, i) } }
+
+    /** Polynomial [i] of [decodeT1]'s, into [p]. */
+    private fun decodeT1(
+        p: IntArray,
+        publicKey: ByteArray,
+        i: Int,
+    ) {
+        MlDsaPoly.unpackBits(p, publicKey, 32 + i * T1_BYTES, 10)
+        MlDsaPoly.shiftl(p)
+        MlDsaPoly.ntt(p)
+    }
 
     /** Decodes the secret polynomials of a private key [privateKey] has checked, to the NTT domain. */
     fun decodeSecrets(privateKey: ByteArray): MlDsaSecrets {
@@ -562,11 +585,25 @@ internal class MlDsaCore(
         }
     }
 
-    /** ExpandA: the k * l polynomials of A-hat, on one SHAKE128 and block buffer (public data). */
+    /** ExpandA: the k * l polynomials of A-hat (public data). */
     fun expandA(rho: ByteArray): Array<Array<IntArray>> {
-        val xof = Shake.shake128()
-        val block = ByteArray(MlDsaPoly.SHAKE128_BLOCK_BYTES)
-        return Array(k) { i -> Array(l) { j -> IntArray(N).also { MlDsaPoly.uniform(it, rho, (i shl 8) + j, xof, block) } } }
+        val sampler = MatrixSampler(rho)
+        return Array(k) { i -> Array(l) { IntArray(N) }.also { sampler.sample(it, i) } }
+    }
+
+    /** ExpandA a row at a time, on one SHAKE128 and block buffer (public data). */
+    private inner class MatrixSampler(
+        private val rho: ByteArray,
+    ) {
+        private val xof = Shake.shake128()
+        private val block = ByteArray(MlDsaPoly.SHAKE128_BLOCK_BYTES)
+
+        fun sample(
+            row: Array<IntArray>,
+            i: Int,
+        ) {
+            for (j in 0 until l) MlDsaPoly.uniform(row[j], rho, (i shl 8) + j, xof, block)
+        }
     }
 
     private fun decompose(
@@ -650,11 +687,33 @@ internal class MlDsaCore(
     /**
      * HintBitUnpack (Algorithm 21), rejecting every non-canonical encoding: a count that goes
      * down or past omega, indices not strictly increasing within a polynomial, a non-zero
-     * unused index byte. Reads the k + omega bytes at [off] of [sig] and sets [h], all zero on
-     * entry.
+     * unused index byte. Reads the k + omega bytes at [off] of [sig] and sets [h].
      */
     fun unpackHints(
         h: Array<IntArray>,
+        sig: ByteArray,
+        off: Int,
+    ): Boolean {
+        if (!hintsValid(sig, off)) return false
+        for (i in 0 until k) unpackHints(h[i], sig, off, i)
+        return true
+    }
+
+    /** Polynomial [i] of hints that passed [hintsValid]. */
+    private fun unpackHints(
+        h: IntArray,
+        sig: ByteArray,
+        off: Int,
+        i: Int,
+    ) {
+        h.fill(0)
+        val start = if (i == 0) 0 else sig[off + omega + i - 1].toInt() and 0xFF
+        val end = sig[off + omega + i].toInt() and 0xFF
+        for (j in start until end) h[sig[off + j].toInt() and 0xFF] = 1
+    }
+
+    /** [unpackHints]'s checks, without the hints. */
+    private fun hintsValid(
         sig: ByteArray,
         off: Int,
     ): Boolean {
@@ -665,7 +724,6 @@ internal class MlDsaCore(
             for (j in count until end) {
                 val idx = sig[off + j].toInt() and 0xFF
                 if (j > count && idx <= (sig[off + j - 1].toInt() and 0xFF)) return false
-                h[i][idx] = 1
             }
             count = end
         }
