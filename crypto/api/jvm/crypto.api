@@ -225,19 +225,25 @@ public final class com/vitorpamplona/crypto/hpke/Hpke {
 	public final fun getAead ()Lcom/vitorpamplona/crypto/hpke/HpkeAead;
 	public final fun getKdf ()Lcom/vitorpamplona/crypto/hpke/HpkeKdf;
 	public final fun getKem ()Lcom/vitorpamplona/crypto/hpke/HpkeKem;
+	public final fun open ([BLcom/vitorpamplona/crypto/hybrid/MlKem1024P384$PrivateKey;[B[B[B)[B
 	public final fun open ([BLcom/vitorpamplona/crypto/mlkem/MlKem1024$DecapsulationKey;[B[B[B)[B
 	public final fun open ([BLcom/vitorpamplona/crypto/xwing/XWing$PrivateKey;[B[B[B)[B
 	public final fun open ([B[B[B[B[B)[B
+	public final fun openOrNull ([BLcom/vitorpamplona/crypto/hybrid/MlKem1024P384$PrivateKey;[B[B[B)[B
 	public final fun openOrNull ([BLcom/vitorpamplona/crypto/mlkem/MlKem1024$DecapsulationKey;[B[B[B)[B
 	public final fun openOrNull ([BLcom/vitorpamplona/crypto/xwing/XWing$PrivateKey;[B[B[B)[B
 	public final fun openOrNull ([B[B[B[B[B)[B
 	public final fun publicKey ([B)[B
+	public final fun seal (Lcom/vitorpamplona/crypto/hybrid/MlKem1024P384$PublicKey;[B[B[B)Lcom/vitorpamplona/crypto/hpke/HpkeSealed;
 	public final fun seal (Lcom/vitorpamplona/crypto/mlkem/MlKem1024$EncapsulationKey;[B[B[B)Lcom/vitorpamplona/crypto/hpke/HpkeSealed;
 	public final fun seal (Lcom/vitorpamplona/crypto/xwing/XWing$PublicKey;[B[B[B)Lcom/vitorpamplona/crypto/hpke/HpkeSealed;
 	public final fun seal ([B[B[B[B)Lcom/vitorpamplona/crypto/hpke/HpkeSealed;
+	public final fun setupReceiver ([BLcom/vitorpamplona/crypto/hybrid/MlKem1024P384$PrivateKey;[B)Lcom/vitorpamplona/crypto/hpke/HpkeContext;
 	public final fun setupReceiver ([BLcom/vitorpamplona/crypto/mlkem/MlKem1024$DecapsulationKey;[B)Lcom/vitorpamplona/crypto/hpke/HpkeContext;
 	public final fun setupReceiver ([BLcom/vitorpamplona/crypto/xwing/XWing$PrivateKey;[B)Lcom/vitorpamplona/crypto/hpke/HpkeContext;
 	public final fun setupReceiver ([B[B[B)Lcom/vitorpamplona/crypto/hpke/HpkeContext;
+	public final fun setupSender (Lcom/vitorpamplona/crypto/hybrid/MlKem1024P384$PublicKey;[B)Lkotlin/Pair;
+	public final fun setupSender (Lcom/vitorpamplona/crypto/hybrid/MlKem1024P384$PublicKey;[B[B)Lkotlin/Pair;
 	public final fun setupSender (Lcom/vitorpamplona/crypto/mlkem/MlKem1024$EncapsulationKey;[B)Lkotlin/Pair;
 	public final fun setupSender (Lcom/vitorpamplona/crypto/mlkem/MlKem1024$EncapsulationKey;[B[B)Lkotlin/Pair;
 	public final fun setupSender (Lcom/vitorpamplona/crypto/xwing/XWing$PublicKey;[B)Lkotlin/Pair;
@@ -279,6 +285,7 @@ public final class com/vitorpamplona/crypto/hpke/HpkeKdf : java/lang/Enum {
 
 public final class com/vitorpamplona/crypto/hpke/HpkeKem : java/lang/Enum {
 	public static final field DHKEM_X25519_HKDF_SHA256 Lcom/vitorpamplona/crypto/hpke/HpkeKem;
+	public static final field MLKEM1024_P384 Lcom/vitorpamplona/crypto/hpke/HpkeKem;
 	public static final field ML_KEM_1024 Lcom/vitorpamplona/crypto/hpke/HpkeKem;
 	public static final field XWING Lcom/vitorpamplona/crypto/hpke/HpkeKem;
 	public final fun getEncSize ()I
@@ -295,6 +302,64 @@ public final class com/vitorpamplona/crypto/hpke/HpkeSealed {
 	public fun <init> ([B[B)V
 	public final fun getCiphertext ()[B
 	public final fun getEnc ()[B
+}
+
+public final class com/vitorpamplona/crypto/hybrid/MlKem1024P384 {
+	public static final field CIPHERTEXT_SIZE I
+	public static final field ENCAPSULATION_RANDOMNESS_SIZE I
+	public static final field HPKE_KEM_ID I
+	public static final field INSTANCE Lcom/vitorpamplona/crypto/hybrid/MlKem1024P384;
+	public static final field PRIVATE_KEY_SIZE I
+	public static final field PUBLIC_KEY_SIZE I
+	public static final field SHARED_SECRET_SIZE I
+	public final fun decapsulate (Lcom/vitorpamplona/crypto/hybrid/MlKem1024P384$PrivateKey;[B)[B
+	public final fun decapsulate ([B[B)[B
+	public final fun encapsulate (Lcom/vitorpamplona/crypto/hybrid/MlKem1024P384$PublicKey;)Lcom/vitorpamplona/crypto/hybrid/MlKem1024P384Encapsulation;
+	public final fun encapsulate (Lcom/vitorpamplona/crypto/hybrid/MlKem1024P384$PublicKey;[B)Lcom/vitorpamplona/crypto/hybrid/MlKem1024P384Encapsulation;
+	public final fun encapsulate ([B)Lcom/vitorpamplona/crypto/hybrid/MlKem1024P384Encapsulation;
+	public final fun encapsulate ([B[B)Lcom/vitorpamplona/crypto/hybrid/MlKem1024P384Encapsulation;
+	public final fun generateKeyPair ()Lcom/vitorpamplona/crypto/hybrid/MlKem1024P384KeyPair;
+	public final fun isValidPublicKey ([B)Z
+	public final fun publicKey ([B)[B
+}
+
+public final class com/vitorpamplona/crypto/hybrid/MlKem1024P384$PrivateKey : java/lang/AutoCloseable {
+	public static final field Companion Lcom/vitorpamplona/crypto/hybrid/MlKem1024P384$PrivateKey$Companion;
+	public fun close ()V
+	public final fun getPublicKey ()Lcom/vitorpamplona/crypto/hybrid/MlKem1024P384$PublicKey;
+	public final fun toByteArray ()[B
+	public fun toString ()Ljava/lang/String;
+	public final fun wipe ()V
+}
+
+public final class com/vitorpamplona/crypto/hybrid/MlKem1024P384$PrivateKey$Companion {
+	public final fun fromBytes ([B)Lcom/vitorpamplona/crypto/hybrid/MlKem1024P384$PrivateKey;
+}
+
+public final class com/vitorpamplona/crypto/hybrid/MlKem1024P384$PublicKey {
+	public static final field Companion Lcom/vitorpamplona/crypto/hybrid/MlKem1024P384$PublicKey$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public final fun toByteArray ()[B
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/vitorpamplona/crypto/hybrid/MlKem1024P384$PublicKey$Companion {
+	public final fun fromBytes ([B)Lcom/vitorpamplona/crypto/hybrid/MlKem1024P384$PublicKey;
+}
+
+public final class com/vitorpamplona/crypto/hybrid/MlKem1024P384Encapsulation {
+	public fun <init> ([B[B)V
+	public final fun getCiphertext ()[B
+	public final fun getSharedSecret ()[B
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/vitorpamplona/crypto/hybrid/MlKem1024P384KeyPair {
+	public fun <init> ([B[B)V
+	public final fun getPrivateKey ()[B
+	public final fun getPublicKey ()[B
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class com/vitorpamplona/crypto/kdf/Argon2id {

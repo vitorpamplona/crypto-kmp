@@ -26,11 +26,12 @@ anything else) can hash, MAC and encrypt without pulling in a Nostr library.
   Castle port), `mlkem` (`MlKem768`, `MlKem1024`, both thin objects over the internal
   `MlKemCore`), `mldsa` (`MlDsa44`, `MlDsa87`, both thin objects over the internal
   `MlDsaCore`), `xwing`
-  (`XWing`), `hpke` (`Hpke`, RFC 9180 base mode), `random`
+  (`XWing`), `hybrid` (`MlKem1024P384`), `hpke` (`Hpke`, RFC 9180 base mode), `random`
   (`RandomInstance`, `SecureRandom`), plus `SymmetricCipher` and `equalsConstantTime` at the root.
   The post-quantum objects take keys as bytes and also as prepared keys parsed once
   (`MlKem768.EncapsulationKey` / `DecapsulationKey`, `MlDsa44.PublicKey` / `PrivateKey`,
-  `XWing.PublicKey` / `PrivateKey`, which `Hpke` takes too, as it does ML-KEM-1024's): each keeps the decoded key and its
+  `XWing.PublicKey` / `PrivateKey`, which `Hpke` takes too, as it does ML-KEM-1024's and
+  MLKEM1024-P384's): each keeps the decoded key and its
   expanded matrix, the byte calls parse one and run the same Kotlin code where no platform
   backend took the bytes first, and the secret ones have
   `wipe()` (`AutoCloseable`); the public ones are equal when their encodings are, the secret
@@ -60,12 +61,12 @@ anything else) can hash, MAC and encrypt without pulling in a Nostr library.
 - `scripts/wycheproof/generate.py` — turns Wycheproof's JSON into `commonTest` data; never edit
   the generated `Wycheproof*.kt` by hand. `scripts/cavp/generate_ecdh.py` does the same for NIST
   CAVP's P-256 and P-384 CDH vectors (`CavpP256Vectors.kt`, `CavpP384Vectors.kt`), and
-  `scripts/pq/generate.py` for the ML-KEM, ML-DSA, X-Wing and HPKE vectors (`pqvectors/`).
+  `scripts/pq/generate.py` for the ML-KEM, ML-DSA, X-Wing, MLKEM1024-P384 and HPKE vectors (`pqvectors/`).
   `scripts/argon2/generate.py` downloads and pins the
   published Argon2id and BLAKE2b vectors, and `scripts/argon2/derive.py` computes the cases they leave
   out with two other implementations that have to agree.
 - `scripts/pq/fetch.py` — downloads the full official corpus (ACVP, CAVP, Wycheproof, CCTV,
-  XKCP, the X-Wing and HPKE drafts) at pinned commits and checks every file against
+  XKCP, the X-Wing, hybrid KEM and HPKE drafts) at pinned commits and checks every file against
   `scripts/pq/vectors.sha256`; `./gradlew :crypto:fullVectorsTest -PpqVectorsDir=<dir>` (JVM,
   package `fullvectors`, left out of `jvmTest`) runs all of it and fails when `<dir>` is missing.
 

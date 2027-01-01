@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Downloads the full official test-vector corpus for crypto-kmp's SHA-3/SHAKE, ML-KEM-768
-and -1024, ML-DSA-44 and -87, X-Wing, HPKE and HKDF, at pinned commits, and checks every file against
+and -1024, ML-DSA-44 and -87, X-Wing, MLKEM1024-P384, HPKE and HKDF, at
+pinned commits, and checks every file against
 scripts/pq/vectors.sha256. `:crypto:fullVectorsTest` runs every applicable case of it.
 
 Usage: python3 -I scripts/pq/fetch.py <dir> [--check]
@@ -18,7 +19,8 @@ The corpus is data: nothing in it is executed. Sources and licences:
   C2SP/CCTV                    ML-KEM vectors CC0 1.0 (ML-KEM/README.md); the ML-DSA accumulated
                                and sequencehash READMEs state no licence (only hashes are used)
   XKCP/XKCP                    the Keccak team's KATs, CC0 (LICENSE lists no exception for them)
-  dconnolly/draft-connolly-cfrg-xwing-kem, cfrg/draft-irtf-cfrg-hpke, hpkewg/hpke-pq
+  dconnolly/draft-connolly-cfrg-xwing-kem, cfrg/draft-irtf-cfrg-hpke, hpkewg/hpke-pq,
+  cfrg/draft-irtf-cfrg-concrete-hybrid-kems
                                IETF Contributions under BCP 78/79 and the IETF Trust TLP
                                (each repo's CONTRIBUTING.md)
 """
@@ -79,6 +81,9 @@ GITHUB = [
      ["LICENSE.md", "CONTRIBUTING.md", "spec/test-vectors.json", "spec/test-vectors.txt"]),
     ("src/draft-irtf-cfrg-hpke", "cfrg/draft-irtf-cfrg-hpke", "b1f7cb0cdeab6906c61b3d6574e8bdfdbe1cd3fb",
      ["LICENSE.md", "CONTRIBUTING.md", "test-vectors.json"]),
+    ("src/draft-irtf-cfrg-concrete-hybrid-kems", "cfrg/draft-irtf-cfrg-concrete-hybrid-kems",
+     "209880faa3930a2208fdc6d1d76e9a9ad22c9a0f",
+     ["LICENSE.md", "CONTRIBUTING.md", "test-vectors.json", "negative-test-vectors.json"]),
     ("src/hpke-pq", "hpkewg/hpke-pq", "6433c8fce0b8b749dfc86c1095081a88698ccfab",
      ["LICENSE.md", "CONTRIBUTING.md", "test-vectors.json"]),
 ]

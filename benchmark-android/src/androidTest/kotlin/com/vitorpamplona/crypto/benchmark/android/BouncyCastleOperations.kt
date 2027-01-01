@@ -85,12 +85,15 @@ class BouncyCastleOperations : Operations {
     private val xWingCiphertext = XWingKEMGenerator(random).generateEncapsulated(xWingPrivate.publicKeyParameters).encapsulation
     val hpkeXWing = HPKE(HPKE.mode_base, HPKE.kem_X_WING, HPKE.kdf_HKDF_SHA256, HPKE.aead_AES_GCM128)
     val hpkeMlKem1024 = HPKE(HPKE.mode_base, HPKE.kem_ML_KEM_1024, HPKE.kdf_HKDF_SHA384, HPKE.aead_AES_GCM256)
+    val hpkeMlKem1024P384 = HPKE(HPKE.mode_base, HPKE.kem_MLKEM1024_P384, HPKE.kdf_HKDF_SHA384, HPKE.aead_AES_GCM256)
     val hpkeX25519 = HPKE(HPKE.mode_base, HPKE.kem_X25519_SHA256, HPKE.kdf_HKDF_SHA256, HPKE.aead_AES_GCM128)
     val hpkeXWingKeys: AsymmetricCipherKeyPair = hpkeXWing.deriveKeyPair(Inputs.hpkeIkm)
     val hpkeMlKem1024Keys: AsymmetricCipherKeyPair = hpkeMlKem1024.deriveKeyPair(Inputs.hpkeIkm)
+    val hpkeMlKem1024P384Keys: AsymmetricCipherKeyPair = hpkeMlKem1024P384.deriveKeyPair(Inputs.hpkeIkm)
     val hpkeX25519Keys: AsymmetricCipherKeyPair = hpkeX25519.deriveKeyPair(Inputs.hpkeIkm)
     private val hpkeXWingSealed = seal(hpkeXWing, hpkeXWingKeys)
     private val hpkeMlKem1024Sealed = seal(hpkeMlKem1024, hpkeMlKem1024Keys)
+    private val hpkeMlKem1024P384Sealed = seal(hpkeMlKem1024P384, hpkeMlKem1024P384Keys)
     private val hpkeX25519Sealed = seal(hpkeX25519, hpkeX25519Keys)
 
     override fun sha256(): ByteArray {
@@ -215,9 +218,15 @@ class BouncyCastleOperations : Operations {
 
     override fun hpkeMlKem1024DeriveKeyPair(): ByteArray = hpkeMlKem1024.serializePublicKey(hpkeMlKem1024.deriveKeyPair(Inputs.hpkeIkm).public)
 
+    override fun hpkeMlKem1024P384DeriveKeyPair(): ByteArray = hpkeMlKem1024P384.serializePublicKey(hpkeMlKem1024P384.deriveKeyPair(Inputs.hpkeIkm).public)
+
     override fun hpkeMlKem1024Seal() = seal(hpkeMlKem1024, hpkeMlKem1024Keys)[0]
 
+    override fun hpkeMlKem1024P384Seal() = seal(hpkeMlKem1024P384, hpkeMlKem1024P384Keys)[0]
+
     override fun hpkeMlKem1024Open() = open(hpkeMlKem1024, hpkeMlKem1024Keys, hpkeMlKem1024Sealed)
+
+    override fun hpkeMlKem1024P384Open() = open(hpkeMlKem1024P384, hpkeMlKem1024P384Keys, hpkeMlKem1024P384Sealed)
 
     override fun hpkeXWingDeriveKeyPair(): ByteArray = hpkeXWing.serializePublicKey(hpkeXWing.deriveKeyPair(Inputs.hpkeIkm).public)
 

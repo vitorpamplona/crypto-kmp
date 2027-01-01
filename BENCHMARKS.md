@@ -733,6 +733,31 @@ Open takes HPKE's 64-byte private key and expands it on every call, while Bouncy
 expanded keys; the overload that takes an `MlKem1024.DecapsulationKey` skips that too (not measured
 here).
 
+### HPKE with MLKEM1024-P384
+
+Measured with ML-KEM-1024, on the same machine and settings: µs per operation for a 64-byte message
+with HKDF-SHA256 and AES-128-GCM, against Bouncy Castle 1.87.
+
+| | crypto-kmp | Bouncy Castle |
+|---|---:|---:|
+| JVM, DeriveKeyPair | 291 | 303 |
+| JVM, seal | 873 | 735 |
+| JVM, open | 893 | 434 |
+| Android phone, DeriveKeyPair | 1,169 | 1,571 |
+| Android phone, seal | 3,622 | 3,578 |
+| Android phone, open | 3,683 | 2,238 |
+| Kotlin/JS, DeriveKeyPair | 46,279 | — |
+| Kotlin/JS, seal | 148,056 | — |
+| Kotlin/JS, open | 147,213 | — |
+| Kotlin/Wasm, DeriveKeyPair | 475 | — |
+| Kotlin/Wasm, seal | 1,433 | — |
+| Kotlin/Wasm, open | 1,480 | — |
+
+P-384 is most of the time on every platform. Open takes the 32-byte seed and derives both key pairs
+from it on every call, while Bouncy Castle keeps the expanded keys; the overload that takes an
+`MlKem1024P384.PrivateKey` skips that too (not measured here). On Kotlin/JS a message takes 0.15 s:
+use Wasm there.
+
 ### Android and Apple: not measured
 
 There is no device here, and Microbenchmark refuses an emulator. `:benchmark-android` has every

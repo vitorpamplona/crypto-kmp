@@ -43,6 +43,7 @@ final enum class com.vitorpamplona.crypto.hpke/HpkeKdf : kotlin/Enum<com.vitorpa
 
 final enum class com.vitorpamplona.crypto.hpke/HpkeKem : kotlin/Enum<com.vitorpamplona.crypto.hpke/HpkeKem> { // com.vitorpamplona.crypto.hpke/HpkeKem|null[0]
     enum entry DHKEM_X25519_HKDF_SHA256 // com.vitorpamplona.crypto.hpke/HpkeKem.DHKEM_X25519_HKDF_SHA256|null[0]
+    enum entry MLKEM1024_P384 // com.vitorpamplona.crypto.hpke/HpkeKem.MLKEM1024_P384|null[0]
     enum entry ML_KEM_1024 // com.vitorpamplona.crypto.hpke/HpkeKem.ML_KEM_1024|null[0]
     enum entry XWING // com.vitorpamplona.crypto.hpke/HpkeKem.XWING|null[0]
 
@@ -232,19 +233,25 @@ final class com.vitorpamplona.crypto.hpke/Hpke { // com.vitorpamplona.crypto.hpk
 
     final fun deriveKeyPair(kotlin/ByteArray): kotlin/Pair<kotlin/ByteArray, kotlin/ByteArray> // com.vitorpamplona.crypto.hpke/Hpke.deriveKeyPair|deriveKeyPair(kotlin.ByteArray){}[0]
     final fun generateKeyPair(): kotlin/Pair<kotlin/ByteArray, kotlin/ByteArray> // com.vitorpamplona.crypto.hpke/Hpke.generateKeyPair|generateKeyPair(){}[0]
+    final fun open(kotlin/ByteArray, com.vitorpamplona.crypto.hybrid/MlKem1024P384.PrivateKey, kotlin/ByteArray, kotlin/ByteArray, kotlin/ByteArray): kotlin/ByteArray // com.vitorpamplona.crypto.hpke/Hpke.open|open(kotlin.ByteArray;com.vitorpamplona.crypto.hybrid.MlKem1024P384.PrivateKey;kotlin.ByteArray;kotlin.ByteArray;kotlin.ByteArray){}[0]
     final fun open(kotlin/ByteArray, com.vitorpamplona.crypto.mlkem/MlKem1024.DecapsulationKey, kotlin/ByteArray, kotlin/ByteArray, kotlin/ByteArray): kotlin/ByteArray // com.vitorpamplona.crypto.hpke/Hpke.open|open(kotlin.ByteArray;com.vitorpamplona.crypto.mlkem.MlKem1024.DecapsulationKey;kotlin.ByteArray;kotlin.ByteArray;kotlin.ByteArray){}[0]
     final fun open(kotlin/ByteArray, com.vitorpamplona.crypto.xwing/XWing.PrivateKey, kotlin/ByteArray, kotlin/ByteArray, kotlin/ByteArray): kotlin/ByteArray // com.vitorpamplona.crypto.hpke/Hpke.open|open(kotlin.ByteArray;com.vitorpamplona.crypto.xwing.XWing.PrivateKey;kotlin.ByteArray;kotlin.ByteArray;kotlin.ByteArray){}[0]
     final fun open(kotlin/ByteArray, kotlin/ByteArray, kotlin/ByteArray, kotlin/ByteArray, kotlin/ByteArray): kotlin/ByteArray // com.vitorpamplona.crypto.hpke/Hpke.open|open(kotlin.ByteArray;kotlin.ByteArray;kotlin.ByteArray;kotlin.ByteArray;kotlin.ByteArray){}[0]
+    final fun openOrNull(kotlin/ByteArray, com.vitorpamplona.crypto.hybrid/MlKem1024P384.PrivateKey, kotlin/ByteArray, kotlin/ByteArray, kotlin/ByteArray): kotlin/ByteArray? // com.vitorpamplona.crypto.hpke/Hpke.openOrNull|openOrNull(kotlin.ByteArray;com.vitorpamplona.crypto.hybrid.MlKem1024P384.PrivateKey;kotlin.ByteArray;kotlin.ByteArray;kotlin.ByteArray){}[0]
     final fun openOrNull(kotlin/ByteArray, com.vitorpamplona.crypto.mlkem/MlKem1024.DecapsulationKey, kotlin/ByteArray, kotlin/ByteArray, kotlin/ByteArray): kotlin/ByteArray? // com.vitorpamplona.crypto.hpke/Hpke.openOrNull|openOrNull(kotlin.ByteArray;com.vitorpamplona.crypto.mlkem.MlKem1024.DecapsulationKey;kotlin.ByteArray;kotlin.ByteArray;kotlin.ByteArray){}[0]
     final fun openOrNull(kotlin/ByteArray, com.vitorpamplona.crypto.xwing/XWing.PrivateKey, kotlin/ByteArray, kotlin/ByteArray, kotlin/ByteArray): kotlin/ByteArray? // com.vitorpamplona.crypto.hpke/Hpke.openOrNull|openOrNull(kotlin.ByteArray;com.vitorpamplona.crypto.xwing.XWing.PrivateKey;kotlin.ByteArray;kotlin.ByteArray;kotlin.ByteArray){}[0]
     final fun openOrNull(kotlin/ByteArray, kotlin/ByteArray, kotlin/ByteArray, kotlin/ByteArray, kotlin/ByteArray): kotlin/ByteArray? // com.vitorpamplona.crypto.hpke/Hpke.openOrNull|openOrNull(kotlin.ByteArray;kotlin.ByteArray;kotlin.ByteArray;kotlin.ByteArray;kotlin.ByteArray){}[0]
     final fun publicKey(kotlin/ByteArray): kotlin/ByteArray // com.vitorpamplona.crypto.hpke/Hpke.publicKey|publicKey(kotlin.ByteArray){}[0]
+    final fun seal(com.vitorpamplona.crypto.hybrid/MlKem1024P384.PublicKey, kotlin/ByteArray, kotlin/ByteArray, kotlin/ByteArray): com.vitorpamplona.crypto.hpke/HpkeSealed // com.vitorpamplona.crypto.hpke/Hpke.seal|seal(com.vitorpamplona.crypto.hybrid.MlKem1024P384.PublicKey;kotlin.ByteArray;kotlin.ByteArray;kotlin.ByteArray){}[0]
     final fun seal(com.vitorpamplona.crypto.mlkem/MlKem1024.EncapsulationKey, kotlin/ByteArray, kotlin/ByteArray, kotlin/ByteArray): com.vitorpamplona.crypto.hpke/HpkeSealed // com.vitorpamplona.crypto.hpke/Hpke.seal|seal(com.vitorpamplona.crypto.mlkem.MlKem1024.EncapsulationKey;kotlin.ByteArray;kotlin.ByteArray;kotlin.ByteArray){}[0]
     final fun seal(com.vitorpamplona.crypto.xwing/XWing.PublicKey, kotlin/ByteArray, kotlin/ByteArray, kotlin/ByteArray): com.vitorpamplona.crypto.hpke/HpkeSealed // com.vitorpamplona.crypto.hpke/Hpke.seal|seal(com.vitorpamplona.crypto.xwing.XWing.PublicKey;kotlin.ByteArray;kotlin.ByteArray;kotlin.ByteArray){}[0]
     final fun seal(kotlin/ByteArray, kotlin/ByteArray, kotlin/ByteArray, kotlin/ByteArray): com.vitorpamplona.crypto.hpke/HpkeSealed // com.vitorpamplona.crypto.hpke/Hpke.seal|seal(kotlin.ByteArray;kotlin.ByteArray;kotlin.ByteArray;kotlin.ByteArray){}[0]
+    final fun setupReceiver(kotlin/ByteArray, com.vitorpamplona.crypto.hybrid/MlKem1024P384.PrivateKey, kotlin/ByteArray): com.vitorpamplona.crypto.hpke/HpkeContext // com.vitorpamplona.crypto.hpke/Hpke.setupReceiver|setupReceiver(kotlin.ByteArray;com.vitorpamplona.crypto.hybrid.MlKem1024P384.PrivateKey;kotlin.ByteArray){}[0]
     final fun setupReceiver(kotlin/ByteArray, com.vitorpamplona.crypto.mlkem/MlKem1024.DecapsulationKey, kotlin/ByteArray): com.vitorpamplona.crypto.hpke/HpkeContext // com.vitorpamplona.crypto.hpke/Hpke.setupReceiver|setupReceiver(kotlin.ByteArray;com.vitorpamplona.crypto.mlkem.MlKem1024.DecapsulationKey;kotlin.ByteArray){}[0]
     final fun setupReceiver(kotlin/ByteArray, com.vitorpamplona.crypto.xwing/XWing.PrivateKey, kotlin/ByteArray): com.vitorpamplona.crypto.hpke/HpkeContext // com.vitorpamplona.crypto.hpke/Hpke.setupReceiver|setupReceiver(kotlin.ByteArray;com.vitorpamplona.crypto.xwing.XWing.PrivateKey;kotlin.ByteArray){}[0]
     final fun setupReceiver(kotlin/ByteArray, kotlin/ByteArray, kotlin/ByteArray): com.vitorpamplona.crypto.hpke/HpkeContext // com.vitorpamplona.crypto.hpke/Hpke.setupReceiver|setupReceiver(kotlin.ByteArray;kotlin.ByteArray;kotlin.ByteArray){}[0]
+    final fun setupSender(com.vitorpamplona.crypto.hybrid/MlKem1024P384.PublicKey, kotlin/ByteArray): kotlin/Pair<kotlin/ByteArray, com.vitorpamplona.crypto.hpke/HpkeContext> // com.vitorpamplona.crypto.hpke/Hpke.setupSender|setupSender(com.vitorpamplona.crypto.hybrid.MlKem1024P384.PublicKey;kotlin.ByteArray){}[0]
+    final fun setupSender(com.vitorpamplona.crypto.hybrid/MlKem1024P384.PublicKey, kotlin/ByteArray, kotlin/ByteArray?): kotlin/Pair<kotlin/ByteArray, com.vitorpamplona.crypto.hpke/HpkeContext> // com.vitorpamplona.crypto.hpke/Hpke.setupSender|setupSender(com.vitorpamplona.crypto.hybrid.MlKem1024P384.PublicKey;kotlin.ByteArray;kotlin.ByteArray?){}[0]
     final fun setupSender(com.vitorpamplona.crypto.mlkem/MlKem1024.EncapsulationKey, kotlin/ByteArray): kotlin/Pair<kotlin/ByteArray, com.vitorpamplona.crypto.hpke/HpkeContext> // com.vitorpamplona.crypto.hpke/Hpke.setupSender|setupSender(com.vitorpamplona.crypto.mlkem.MlKem1024.EncapsulationKey;kotlin.ByteArray){}[0]
     final fun setupSender(com.vitorpamplona.crypto.mlkem/MlKem1024.EncapsulationKey, kotlin/ByteArray, kotlin/ByteArray?): kotlin/Pair<kotlin/ByteArray, com.vitorpamplona.crypto.hpke/HpkeContext> // com.vitorpamplona.crypto.hpke/Hpke.setupSender|setupSender(com.vitorpamplona.crypto.mlkem.MlKem1024.EncapsulationKey;kotlin.ByteArray;kotlin.ByteArray?){}[0]
     final fun setupSender(com.vitorpamplona.crypto.xwing/XWing.PublicKey, kotlin/ByteArray): kotlin/Pair<kotlin/ByteArray, com.vitorpamplona.crypto.hpke/HpkeContext> // com.vitorpamplona.crypto.hpke/Hpke.setupSender|setupSender(com.vitorpamplona.crypto.xwing.XWing.PublicKey;kotlin.ByteArray){}[0]
@@ -267,6 +274,28 @@ final class com.vitorpamplona.crypto.hpke/HpkeSealed { // com.vitorpamplona.cryp
         final fun <get-ciphertext>(): kotlin/ByteArray // com.vitorpamplona.crypto.hpke/HpkeSealed.ciphertext.<get-ciphertext>|<get-ciphertext>(){}[0]
     final val enc // com.vitorpamplona.crypto.hpke/HpkeSealed.enc|{}enc[0]
         final fun <get-enc>(): kotlin/ByteArray // com.vitorpamplona.crypto.hpke/HpkeSealed.enc.<get-enc>|<get-enc>(){}[0]
+}
+
+final class com.vitorpamplona.crypto.hybrid/MlKem1024P384Encapsulation { // com.vitorpamplona.crypto.hybrid/MlKem1024P384Encapsulation|null[0]
+    constructor <init>(kotlin/ByteArray, kotlin/ByteArray) // com.vitorpamplona.crypto.hybrid/MlKem1024P384Encapsulation.<init>|<init>(kotlin.ByteArray;kotlin.ByteArray){}[0]
+
+    final val ciphertext // com.vitorpamplona.crypto.hybrid/MlKem1024P384Encapsulation.ciphertext|{}ciphertext[0]
+        final fun <get-ciphertext>(): kotlin/ByteArray // com.vitorpamplona.crypto.hybrid/MlKem1024P384Encapsulation.ciphertext.<get-ciphertext>|<get-ciphertext>(){}[0]
+    final val sharedSecret // com.vitorpamplona.crypto.hybrid/MlKem1024P384Encapsulation.sharedSecret|{}sharedSecret[0]
+        final fun <get-sharedSecret>(): kotlin/ByteArray // com.vitorpamplona.crypto.hybrid/MlKem1024P384Encapsulation.sharedSecret.<get-sharedSecret>|<get-sharedSecret>(){}[0]
+
+    final fun toString(): kotlin/String // com.vitorpamplona.crypto.hybrid/MlKem1024P384Encapsulation.toString|toString(){}[0]
+}
+
+final class com.vitorpamplona.crypto.hybrid/MlKem1024P384KeyPair { // com.vitorpamplona.crypto.hybrid/MlKem1024P384KeyPair|null[0]
+    constructor <init>(kotlin/ByteArray, kotlin/ByteArray) // com.vitorpamplona.crypto.hybrid/MlKem1024P384KeyPair.<init>|<init>(kotlin.ByteArray;kotlin.ByteArray){}[0]
+
+    final val privateKey // com.vitorpamplona.crypto.hybrid/MlKem1024P384KeyPair.privateKey|{}privateKey[0]
+        final fun <get-privateKey>(): kotlin/ByteArray // com.vitorpamplona.crypto.hybrid/MlKem1024P384KeyPair.privateKey.<get-privateKey>|<get-privateKey>(){}[0]
+    final val publicKey // com.vitorpamplona.crypto.hybrid/MlKem1024P384KeyPair.publicKey|{}publicKey[0]
+        final fun <get-publicKey>(): kotlin/ByteArray // com.vitorpamplona.crypto.hybrid/MlKem1024P384KeyPair.publicKey.<get-publicKey>|<get-publicKey>(){}[0]
+
+    final fun toString(): kotlin/String // com.vitorpamplona.crypto.hybrid/MlKem1024P384KeyPair.toString|toString(){}[0]
 }
 
 final class com.vitorpamplona.crypto.kdf/Hkdf { // com.vitorpamplona.crypto.kdf/Hkdf|null[0]
@@ -460,6 +489,56 @@ final object com.vitorpamplona.crypto.ec/P384 { // com.vitorpamplona.crypto.ec/P
     final fun dh(kotlin/ByteArray, kotlin/ByteArray): kotlin/ByteArray // com.vitorpamplona.crypto.ec/P384.dh|dh(kotlin.ByteArray;kotlin.ByteArray){}[0]
     final fun generateKeyPair(): com.vitorpamplona.crypto.ec/P384KeyPair // com.vitorpamplona.crypto.ec/P384.generateKeyPair|generateKeyPair(){}[0]
     final fun publicFromPrivate(kotlin/ByteArray): kotlin/ByteArray // com.vitorpamplona.crypto.ec/P384.publicFromPrivate|publicFromPrivate(kotlin.ByteArray){}[0]
+}
+
+final object com.vitorpamplona.crypto.hybrid/MlKem1024P384 { // com.vitorpamplona.crypto.hybrid/MlKem1024P384|null[0]
+    final const val CIPHERTEXT_SIZE // com.vitorpamplona.crypto.hybrid/MlKem1024P384.CIPHERTEXT_SIZE|{}CIPHERTEXT_SIZE[0]
+        final fun <get-CIPHERTEXT_SIZE>(): kotlin/Int // com.vitorpamplona.crypto.hybrid/MlKem1024P384.CIPHERTEXT_SIZE.<get-CIPHERTEXT_SIZE>|<get-CIPHERTEXT_SIZE>(){}[0]
+    final const val ENCAPSULATION_RANDOMNESS_SIZE // com.vitorpamplona.crypto.hybrid/MlKem1024P384.ENCAPSULATION_RANDOMNESS_SIZE|{}ENCAPSULATION_RANDOMNESS_SIZE[0]
+        final fun <get-ENCAPSULATION_RANDOMNESS_SIZE>(): kotlin/Int // com.vitorpamplona.crypto.hybrid/MlKem1024P384.ENCAPSULATION_RANDOMNESS_SIZE.<get-ENCAPSULATION_RANDOMNESS_SIZE>|<get-ENCAPSULATION_RANDOMNESS_SIZE>(){}[0]
+    final const val HPKE_KEM_ID // com.vitorpamplona.crypto.hybrid/MlKem1024P384.HPKE_KEM_ID|{}HPKE_KEM_ID[0]
+        final fun <get-HPKE_KEM_ID>(): kotlin/Int // com.vitorpamplona.crypto.hybrid/MlKem1024P384.HPKE_KEM_ID.<get-HPKE_KEM_ID>|<get-HPKE_KEM_ID>(){}[0]
+    final const val PRIVATE_KEY_SIZE // com.vitorpamplona.crypto.hybrid/MlKem1024P384.PRIVATE_KEY_SIZE|{}PRIVATE_KEY_SIZE[0]
+        final fun <get-PRIVATE_KEY_SIZE>(): kotlin/Int // com.vitorpamplona.crypto.hybrid/MlKem1024P384.PRIVATE_KEY_SIZE.<get-PRIVATE_KEY_SIZE>|<get-PRIVATE_KEY_SIZE>(){}[0]
+    final const val PUBLIC_KEY_SIZE // com.vitorpamplona.crypto.hybrid/MlKem1024P384.PUBLIC_KEY_SIZE|{}PUBLIC_KEY_SIZE[0]
+        final fun <get-PUBLIC_KEY_SIZE>(): kotlin/Int // com.vitorpamplona.crypto.hybrid/MlKem1024P384.PUBLIC_KEY_SIZE.<get-PUBLIC_KEY_SIZE>|<get-PUBLIC_KEY_SIZE>(){}[0]
+    final const val SHARED_SECRET_SIZE // com.vitorpamplona.crypto.hybrid/MlKem1024P384.SHARED_SECRET_SIZE|{}SHARED_SECRET_SIZE[0]
+        final fun <get-SHARED_SECRET_SIZE>(): kotlin/Int // com.vitorpamplona.crypto.hybrid/MlKem1024P384.SHARED_SECRET_SIZE.<get-SHARED_SECRET_SIZE>|<get-SHARED_SECRET_SIZE>(){}[0]
+
+    final fun decapsulate(com.vitorpamplona.crypto.hybrid/MlKem1024P384.PrivateKey, kotlin/ByteArray): kotlin/ByteArray // com.vitorpamplona.crypto.hybrid/MlKem1024P384.decapsulate|decapsulate(com.vitorpamplona.crypto.hybrid.MlKem1024P384.PrivateKey;kotlin.ByteArray){}[0]
+    final fun decapsulate(kotlin/ByteArray, kotlin/ByteArray): kotlin/ByteArray // com.vitorpamplona.crypto.hybrid/MlKem1024P384.decapsulate|decapsulate(kotlin.ByteArray;kotlin.ByteArray){}[0]
+    final fun encapsulate(com.vitorpamplona.crypto.hybrid/MlKem1024P384.PublicKey): com.vitorpamplona.crypto.hybrid/MlKem1024P384Encapsulation // com.vitorpamplona.crypto.hybrid/MlKem1024P384.encapsulate|encapsulate(com.vitorpamplona.crypto.hybrid.MlKem1024P384.PublicKey){}[0]
+    final fun encapsulate(com.vitorpamplona.crypto.hybrid/MlKem1024P384.PublicKey, kotlin/ByteArray): com.vitorpamplona.crypto.hybrid/MlKem1024P384Encapsulation // com.vitorpamplona.crypto.hybrid/MlKem1024P384.encapsulate|encapsulate(com.vitorpamplona.crypto.hybrid.MlKem1024P384.PublicKey;kotlin.ByteArray){}[0]
+    final fun encapsulate(kotlin/ByteArray): com.vitorpamplona.crypto.hybrid/MlKem1024P384Encapsulation // com.vitorpamplona.crypto.hybrid/MlKem1024P384.encapsulate|encapsulate(kotlin.ByteArray){}[0]
+    final fun encapsulate(kotlin/ByteArray, kotlin/ByteArray): com.vitorpamplona.crypto.hybrid/MlKem1024P384Encapsulation // com.vitorpamplona.crypto.hybrid/MlKem1024P384.encapsulate|encapsulate(kotlin.ByteArray;kotlin.ByteArray){}[0]
+    final fun generateKeyPair(): com.vitorpamplona.crypto.hybrid/MlKem1024P384KeyPair // com.vitorpamplona.crypto.hybrid/MlKem1024P384.generateKeyPair|generateKeyPair(){}[0]
+    final fun isValidPublicKey(kotlin/ByteArray): kotlin/Boolean // com.vitorpamplona.crypto.hybrid/MlKem1024P384.isValidPublicKey|isValidPublicKey(kotlin.ByteArray){}[0]
+    final fun publicKey(kotlin/ByteArray): kotlin/ByteArray // com.vitorpamplona.crypto.hybrid/MlKem1024P384.publicKey|publicKey(kotlin.ByteArray){}[0]
+
+    final class PrivateKey : kotlin/AutoCloseable { // com.vitorpamplona.crypto.hybrid/MlKem1024P384.PrivateKey|null[0]
+        final val publicKey // com.vitorpamplona.crypto.hybrid/MlKem1024P384.PrivateKey.publicKey|{}publicKey[0]
+            final fun <get-publicKey>(): com.vitorpamplona.crypto.hybrid/MlKem1024P384.PublicKey // com.vitorpamplona.crypto.hybrid/MlKem1024P384.PrivateKey.publicKey.<get-publicKey>|<get-publicKey>(){}[0]
+
+        final fun close() // com.vitorpamplona.crypto.hybrid/MlKem1024P384.PrivateKey.close|close(){}[0]
+        final fun toByteArray(): kotlin/ByteArray // com.vitorpamplona.crypto.hybrid/MlKem1024P384.PrivateKey.toByteArray|toByteArray(){}[0]
+        final fun toString(): kotlin/String // com.vitorpamplona.crypto.hybrid/MlKem1024P384.PrivateKey.toString|toString(){}[0]
+        final fun wipe() // com.vitorpamplona.crypto.hybrid/MlKem1024P384.PrivateKey.wipe|wipe(){}[0]
+
+        final object Companion { // com.vitorpamplona.crypto.hybrid/MlKem1024P384.PrivateKey.Companion|null[0]
+            final fun fromBytes(kotlin/ByteArray): com.vitorpamplona.crypto.hybrid/MlKem1024P384.PrivateKey // com.vitorpamplona.crypto.hybrid/MlKem1024P384.PrivateKey.Companion.fromBytes|fromBytes(kotlin.ByteArray){}[0]
+        }
+    }
+
+    final class PublicKey { // com.vitorpamplona.crypto.hybrid/MlKem1024P384.PublicKey|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // com.vitorpamplona.crypto.hybrid/MlKem1024P384.PublicKey.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // com.vitorpamplona.crypto.hybrid/MlKem1024P384.PublicKey.hashCode|hashCode(){}[0]
+        final fun toByteArray(): kotlin/ByteArray // com.vitorpamplona.crypto.hybrid/MlKem1024P384.PublicKey.toByteArray|toByteArray(){}[0]
+        final fun toString(): kotlin/String // com.vitorpamplona.crypto.hybrid/MlKem1024P384.PublicKey.toString|toString(){}[0]
+
+        final object Companion { // com.vitorpamplona.crypto.hybrid/MlKem1024P384.PublicKey.Companion|null[0]
+            final fun fromBytes(kotlin/ByteArray): com.vitorpamplona.crypto.hybrid/MlKem1024P384.PublicKey // com.vitorpamplona.crypto.hybrid/MlKem1024P384.PublicKey.Companion.fromBytes|fromBytes(kotlin.ByteArray){}[0]
+        }
+    }
 }
 
 final object com.vitorpamplona.crypto.kdf/Argon2id { // com.vitorpamplona.crypto.kdf/Argon2id|null[0]

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Turns the official ML-KEM-768 and -1024, ML-DSA-44 and -87, X-Wing and HPKE test vectors into Kotlin data for commonTest.
+"""Turns the official ML-KEM-768 and -1024, ML-DSA-44 and -87, X-Wing, MLKEM1024-P384 and HPKE test vectors into Kotlin data for commonTest.
 
 Usage: python3 -I scripts/pq/generate.py <dir>
 
@@ -18,7 +18,11 @@ Usage: python3 -I scripts/pq/generate.py <dir>
   hpke_x25519_decrypt_test.json, hpke_x25519_encap_test.json, hpke_x25519_sequence_test.json
       from Wycheproof's testvectors_v1 too (RFC 9180 DHKEM(X25519) with every KDF);
   hpke-pq-test-vectors.json, draft-ietf-hpke-pq's test-vectors.json from
-      https://github.com/hpkewg/hpke-pq (its X-Wing rows with a two-stage HKDF).
+      https://github.com/hpkewg/hpke-pq (its X-Wing, ML-KEM-1024 and MLKEM1024-P384 rows with a
+      two-stage HKDF);
+  hybrid-kems-test-vectors.json and hybrid-kems-negative-test-vectors.json, the
+      test-vectors.json and negative-test-vectors.json of
+      https://github.com/cfrg/draft-irtf-cfrg-concrete-hybrid-kems (its mlkem1024_p384 cases).
 
 A generator whose input file is missing is skipped, so one set can be refreshed on its own.
 
@@ -268,6 +272,26 @@ def xwing(src, header):
         "tests/test-vectors.json (sha256 %s)." % dh])
 
 
+def mlkem1024_p384(src, header):
+    d, dh = load(src, "hybrid-kems-test-vectors.json")
+    rows = [[t["seed"], t["randomness"], h(t["encapsulation_key"]), t["decapsulation_key"], t["decapsulation_key_pq"],
+             t["decapsulation_key_t"], h(t["ciphertext"]), t["shared_secret"]] for t in d["mlkem1024_p384"]]
+    n, nh = load(src, "hybrid-kems-negative-test-vectors.json")
+    negative = []
+    for t in n["mlkem1024_p384"]:
+        if t["operation"] == "encaps":
+            negative.append([t["description"], "encaps", t["encapsulation_key"], t["randomness"]])
+        else:
+            assert t["operation"] == "decaps", t["operation"]
+            negative.append([t["description"], "decaps", t["decapsulation_key"], t["ciphertext"]])
+    write(header, "MlKem1024P384Vectors.kt", [
+        ("MLKEM1024_P384_VECTORS", "seed|randomness|pk|sk|mlKemSeed|p384Scalar|ct|ss", rows),
+        ("MLKEM1024_P384_NEGATIVE_VECTORS", "description|encaps|pk|randomness or description|decaps|sk|ct: each must fail", negative),
+    ], ["draft-irtf-cfrg-concrete-hybrid-kems test vectors, mlkem1024_p384, from",
+        "cfrg/draft-irtf-cfrg-concrete-hybrid-kems test-vectors.json (sha256 %s)" % dh,
+        "and negative-test-vectors.json (sha256 %s)." % nh])
+
+
 def hpke(src, header):
     d, dh = load(src, "hpke-test-vectors.json")
     rows = []
@@ -325,7 +349,7 @@ def wycheproof_hpke(src, header):
         "Copyright Google LLC and the Wycheproof contributors, Apache License 2.0 (see ../wycheproof/LICENSE)."])
 
 
-HPKE_PQ_KEMS = {0x647a: "XWING", 0x0042: "ML_KEM_1024"}
+HPKE_PQ_KEMS = {0x647a: "XWING", 0x0042: "ML_KEM_1024", 0x0051: "MLKEM1024_P384"}
 
 
 def hpke_pq(src, header):
@@ -346,8 +370,8 @@ def hpke_pq(src, header):
         ("HPKE_BASE_%s_VECTORS" % name,
          "kdf|aead|ikmR|skR|pkR|ikmE|enc|sharedSecret|info|aad|pt|ct|exporterContext|L|exported", rows[kem])
         for kem, name in HPKE_PQ_KEMS.items()
-    ], ["draft-ietf-hpke-pq test vectors, base mode with X-Wing (0x647a) and ML-KEM-1024 (0x0042) and a",
-        "two-stage KDF, first encryption and first export each, from hpkewg/hpke-pq test-vectors.json",
+    ], ["draft-ietf-hpke-pq test vectors, base mode with X-Wing (0x647a), ML-KEM-1024 (0x0042) and",
+        "MLKEM1024-P384 (0x0051) and a two-stage KDF, first encryption and first export each, from hpkewg/hpke-pq test-vectors.json",
         "(sha256 %s)." % dh])
 
 
@@ -364,6 +388,7 @@ def main(src):
         (wycheproof_mldsa, "mldsa_44_sign_seed_test.json", 44),
         (wycheproof_mldsa, "mldsa_87_sign_seed_test.json", 87),
         (xwing, "xwing-test-vectors.json"),
+        (mlkem1024_p384, "hybrid-kems-test-vectors.json"),
         (hpke, "hpke-test-vectors.json"),
         (wycheproof_hpke, "hpke_x25519_decrypt_test.json"),
         (hpke_pq, "hpke-pq-test-vectors.json"),

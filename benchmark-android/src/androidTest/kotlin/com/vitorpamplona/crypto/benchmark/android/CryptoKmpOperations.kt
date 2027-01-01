@@ -64,12 +64,15 @@ class CryptoKmpOperations : Operations {
     val xWingCiphertext: ByteArray = XWing.encapsulate(xWingPublic).ciphertext
     val hpkeXWing = Hpke(HpkeKem.XWING, HpkeKdf.HKDF_SHA256, HpkeAead.AES_128_GCM)
     val hpkeMlKem1024 = Hpke(HpkeKem.ML_KEM_1024, HpkeKdf.HKDF_SHA384, HpkeAead.AES_256_GCM)
+    val hpkeMlKem1024P384 = Hpke(HpkeKem.MLKEM1024_P384, HpkeKdf.HKDF_SHA384, HpkeAead.AES_256_GCM)
     val hpkeX25519 = Hpke(HpkeKem.DHKEM_X25519_HKDF_SHA256, HpkeKdf.HKDF_SHA256, HpkeAead.AES_128_GCM)
     val hpkeXWingKeys = hpkeXWing.deriveKeyPair(Inputs.hpkeIkm)
     val hpkeMlKem1024Keys = hpkeMlKem1024.deriveKeyPair(Inputs.hpkeIkm)
+    val hpkeMlKem1024P384Keys = hpkeMlKem1024P384.deriveKeyPair(Inputs.hpkeIkm)
     val hpkeX25519Keys = hpkeX25519.deriveKeyPair(Inputs.hpkeIkm)
     val hpkeXWingSealed = hpkeXWing.seal(hpkeXWingKeys.second, Inputs.hpkeInfo, Inputs.aad, Inputs.hpkeMessage)
     val hpkeMlKem1024Sealed = hpkeMlKem1024.seal(hpkeMlKem1024Keys.second, Inputs.hpkeInfo, Inputs.aad, Inputs.hpkeMessage)
+    val hpkeMlKem1024P384Sealed = hpkeMlKem1024P384.seal(hpkeMlKem1024P384Keys.second, Inputs.hpkeInfo, Inputs.aad, Inputs.hpkeMessage)
     val hpkeX25519Sealed = hpkeX25519.seal(hpkeX25519Keys.second, Inputs.hpkeInfo, Inputs.aad, Inputs.hpkeMessage)
 
     override fun sha256() = sha256Of(Inputs.message1k)
@@ -155,9 +158,15 @@ class CryptoKmpOperations : Operations {
 
     override fun hpkeMlKem1024DeriveKeyPair() = hpkeMlKem1024.deriveKeyPair(Inputs.hpkeIkm).second
 
+    override fun hpkeMlKem1024P384DeriveKeyPair() = hpkeMlKem1024P384.deriveKeyPair(Inputs.hpkeIkm).second
+
     override fun hpkeMlKem1024Seal() = hpkeMlKem1024.seal(hpkeMlKem1024Keys.second, Inputs.hpkeInfo, Inputs.aad, Inputs.hpkeMessage).ciphertext
 
+    override fun hpkeMlKem1024P384Seal() = hpkeMlKem1024P384.seal(hpkeMlKem1024P384Keys.second, Inputs.hpkeInfo, Inputs.aad, Inputs.hpkeMessage).ciphertext
+
     override fun hpkeMlKem1024Open() = hpkeMlKem1024.open(hpkeMlKem1024Sealed.enc, hpkeMlKem1024Keys.first, Inputs.hpkeInfo, Inputs.aad, hpkeMlKem1024Sealed.ciphertext)
+
+    override fun hpkeMlKem1024P384Open() = hpkeMlKem1024P384.open(hpkeMlKem1024P384Sealed.enc, hpkeMlKem1024P384Keys.first, Inputs.hpkeInfo, Inputs.aad, hpkeMlKem1024P384Sealed.ciphertext)
 
     override fun hpkeXWingDeriveKeyPair() = hpkeXWing.deriveKeyPair(Inputs.hpkeIkm).second
 

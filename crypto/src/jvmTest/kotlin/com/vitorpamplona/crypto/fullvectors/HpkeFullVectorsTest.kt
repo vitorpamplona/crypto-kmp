@@ -25,6 +25,7 @@ import com.vitorpamplona.crypto.hpke.HpkeAead
 import com.vitorpamplona.crypto.hpke.HpkeContext
 import com.vitorpamplona.crypto.hpke.HpkeKdf
 import com.vitorpamplona.crypto.hpke.HpkeKem
+import com.vitorpamplona.crypto.hybrid.MlKem1024P384
 import com.vitorpamplona.crypto.kdf.Hkdf
 import com.vitorpamplona.crypto.mlkem.MlKem1024
 import com.vitorpamplona.crypto.xwing.XWing
@@ -32,9 +33,10 @@ import kotlin.test.Test
 
 /**
  * X-Wing (draft-connolly-cfrg-xwing-kem's vectors, unchanged from -05 to -11), HPKE base mode
- * (every RFC 9180 vector the library's suites cover, every encryption and export; the X-Wing
- * and ML-KEM-1024 rows of draft-ietf-hpke-pq; Wycheproof's hpke_x25519 encap, decrypt and
- * sequence files) and Wycheproof's HKDF-SHA256/384/512.
+ * (every RFC 9180 vector the library's suites cover, every encryption and export; the X-Wing,
+ * ML-KEM-1024 and MLKEM1024-P384 rows of draft-ietf-hpke-pq; Wycheproof's hpke_x25519 encap,
+ * decrypt and sequence files), MLKEM1024-P384 (draft-irtf-cfrg-concrete-hybrid-kems' vectors, the
+ * negative ones included) and Wycheproof's HKDF-SHA256/384/512.
  */
 class HpkeFullVectorsTest {
     @Test
@@ -57,6 +59,50 @@ class HpkeFullVectorsTest {
                     ?: diff("ss (encaps)", e.sharedSecret, v.str("ss"))
                     ?: diff("ss (decaps)", XWing.decapsulate(sk, v.bytes("ct")), v.str("ss"))
                     ?: parsedXWing(v)
+            }
+        }
+        report.finish()
+    }
+
+    @Test
+    fun mlKem1024P384() {
+        val report = VectorReport("MLKEM1024-P384")
+        val dir = "src/draft-irtf-cfrg-concrete-hybrid-kems"
+        val s = report.set("draft-irtf-cfrg-concrete-hybrid-kems", "test-vectors.json mlkem1024_p384")
+        for ((i, v) in Corpus
+            .json("$dir/test-vectors.json")
+            .obj()
+            .list("mlkem1024_p384")
+            .map { it.obj() }
+            .withIndex()) {
+            s.check("#$i") {
+                val sk = v.bytes("decapsulation_key")
+                val pk = MlKem1024P384.publicKey(sk)
+                val e = MlKem1024P384.encapsulate(pk, v.bytes("randomness"))
+                diff("sk = seed", sk, v.str("seed"))
+                    ?: diff("pk", pk, v.str("encapsulation_key"))
+                    ?: diff("ct", e.ciphertext, v.str("ciphertext"))
+                    ?: diff("ss (encaps)", e.sharedSecret, v.str("shared_secret"))
+                    ?: diff("ss (decaps)", MlKem1024P384.decapsulate(sk, v.bytes("ciphertext")), v.str("shared_secret"))
+            }
+        }
+        val negative = report.set("draft-irtf-cfrg-concrete-hybrid-kems", "negative-test-vectors.json mlkem1024_p384")
+        for (v in Corpus
+            .json("$dir/negative-test-vectors.json")
+            .obj()
+            .list("mlkem1024_p384")
+            .map { it.obj() }) {
+            negative.check(v.str("description")) {
+                try {
+                    if (v.str("operation") == "encaps") {
+                        MlKem1024P384.encapsulate(v.bytes("encapsulation_key"), v.bytes("randomness"))
+                    } else {
+                        MlKem1024P384.decapsulate(v.bytes("decapsulation_key"), v.bytes("ciphertext"))
+                    }
+                    "accepted"
+                } catch (_: IllegalArgumentException) {
+                    null
+                }
             }
         }
         report.finish()
@@ -100,7 +146,7 @@ class HpkeFullVectorsTest {
         val pkR = v.bytes("pkRm")
         var sender: HpkeContext? = null
         var receiver: HpkeContext? = null
-        // X-Wing and ML-KEM-1024: a second pair of contexts from the parsed keys, which must match the first.
+        // The post-quantum KEMs: a second pair of contexts from the parsed keys, which must match the first.
         var parsedSender: HpkeContext? = null
         var parsedReceiver: HpkeContext? = null
         s.check("$id setup") {
@@ -115,6 +161,7 @@ class HpkeFullVectorsTest {
                 val sharedSecret =
                     when (hpke.kem) {
                         HpkeKem.ML_KEM_1024 -> MlKem1024.decapsulate(MlKem1024.decapsulationKeyFromSeed(skR), v.bytes("enc"))
+                        HpkeKem.MLKEM1024_P384 -> MlKem1024P384.decapsulate(skR, v.bytes("enc"))
                         else -> XWing.decapsulate(skR, v.bytes("enc"))
                     }
                 diff("shared_secret", sharedSecret, v.str("shared_secret"))?.let { return@check it }
@@ -128,6 +175,12 @@ class HpkeFullVectorsTest {
                 diff("enc (parsed key)", enc2, v.str("enc"))?.let { return@check it }
                 parsedSender = ctx2
                 parsedReceiver = hpke.setupReceiver(v.bytes("enc"), XWing.PrivateKey.fromBytes(skR), info)
+            }
+            if (hpke.kem == HpkeKem.MLKEM1024_P384) {
+                val (enc2, ctx2) = hpke.setupSender(MlKem1024P384.PublicKey.fromBytes(pkR), info, v.bytes("ikmE"))
+                diff("enc (parsed key)", enc2, v.str("enc"))?.let { return@check it }
+                parsedSender = ctx2
+                parsedReceiver = hpke.setupReceiver(v.bytes("enc"), MlKem1024P384.PrivateKey.fromBytes(skR), info)
             }
             if (hpke.kem == HpkeKem.ML_KEM_1024) {
                 val (enc2, ctx2) = hpke.setupSender(MlKem1024.EncapsulationKey.fromBytes(pkR), info, v.bytes("ikmE"))
