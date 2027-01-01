@@ -87,7 +87,9 @@ public class HpkeSealed(
  *
  * Wrong sizes and failed authentication throw [IllegalArgumentException]; [openOrNull] returns
  * null for exactly the latter. A DHKEM shared secret that is all zero (a low-order public key)
- * throws, as RFC 9180 §7.1.4 requires.
+ * throws, as RFC 9180 §7.1.4 requires. An MLKEM1024-P384 `enc` of the right size whose P-384 half is
+ * not a point on the curve was changed on the way or never valid: [openOrNull] returns null for it,
+ * and [open] and [setupReceiver] throw [IllegalArgumentException].
  *
  * With every KEM but DHKEM(X25519), a key used many times can be parsed once: the overloads that
  * take an [XWing.PublicKey] or an expanded [XWing.PrivateKey], an [MlKem1024P384.PublicKey] or
@@ -203,14 +205,18 @@ public class Hpke(
         ciphertext: ByteArray,
     ): ByteArray = setupReceiver(enc, recipientPrivateKey, info).open(aad, ciphertext)
 
-    /** [open], returning null when authentication fails. */
+    /** [open], returning null when authentication fails or an MLKEM1024-P384 [enc] has no valid point. */
     public fun openOrNull(
         enc: ByteArray,
         recipientPrivateKey: ByteArray,
         info: ByteArray,
         aad: ByteArray,
         ciphertext: ByteArray,
-    ): ByteArray? = setupReceiver(enc, recipientPrivateKey, info).openOrNull(aad, ciphertext)
+    ): ByteArray? {
+        // A private key of the wrong size is the caller's mistake, and throws below.
+        if (recipientPrivateKey.size == kem.privateKeySize && hasInvalidPoint(enc)) return null
+        return setupReceiver(enc, recipientPrivateKey, info).openOrNull(aad, ciphertext)
+    }
 
     /** SetupBaseS to a parsed X-Wing [recipientPublicKey] with fresh randomness: (enc, context). */
     public fun setupSender(
@@ -418,14 +424,27 @@ public class Hpke(
         ciphertext: ByteArray,
     ): ByteArray = setupReceiver(enc, recipientPrivateKey, info).open(aad, ciphertext)
 
-    /** [open] with an expanded MLKEM1024-P384 key, returning null when authentication fails. */
+    /** [open] with an expanded MLKEM1024-P384 key, returning null when authentication fails or [enc] has no valid point. */
     public fun openOrNull(
         enc: ByteArray,
         recipientPrivateKey: MlKem1024P384.PrivateKey,
         info: ByteArray,
         aad: ByteArray,
         ciphertext: ByteArray,
-    ): ByteArray? = setupReceiver(enc, recipientPrivateKey, info).openOrNull(aad, ciphertext)
+    ): ByteArray? {
+        if (hasInvalidPoint(enc)) {
+            // A wiped key throws, whatever the message.
+            recipientPrivateKey.liveP384()
+            return null
+        }
+        return setupReceiver(enc, recipientPrivateKey, info).openOrNull(aad, ciphertext)
+    }
+
+    /**
+     * Whether [enc] is an MLKEM1024-P384 one of the right size that decapsulation would refuse. The
+     * suite's own limits come first: with [HpkeAead.EXPORT_ONLY] nothing opens, and that throws.
+     */
+    private fun hasInvalidPoint(enc: ByteArray): Boolean = kem == HpkeKem.MLKEM1024_P384 && aead != HpkeAead.EXPORT_ONLY && enc.size == kem.encSize && !MlKem1024P384.hasValidPoint(enc)
 
     private fun encap(
         pkR: ByteArray,

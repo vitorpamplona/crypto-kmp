@@ -559,6 +559,47 @@ class HpkeTest {
         assertFailsWith<IllegalArgumentException> { hpke.setupReceiver(enc, sk, info) }
     }
 
+    /** What a sender or the network controls gives null, whichever byte of enc it changes; a caller's mistake throws. */
+    @Test
+    fun mlKem1024P384OpenOrNullGivesNullForAMalformedPoint() {
+        val hpke = Hpke(HpkeKem.MLKEM1024_P384, HpkeKdf.HKDF_SHA384, HpkeAead.AES_256_GCM)
+        val (sk, pk) = hpke.generateKeyPair()
+        val privateKey = MlKem1024P384.PrivateKey.fromBytes(sk)
+        val none = ByteArray(0)
+        val sealed = hpke.seal(pk, none, none, byteArrayOf(5))
+        assertContentEquals(byteArrayOf(5), hpke.openOrNull(sealed.enc, sk, none, none, sealed.ciphertext))
+        assertContentEquals(byteArrayOf(5), hpke.openOrNull(sealed.enc, privateKey, none, none, sealed.ciphertext))
+
+        fun changed(change: (ByteArray) -> Unit) = sealed.enc.copyOf().also(change)
+        val malformed =
+            listOf(
+                "off the curve" to changed { it[1664] = (it[1664].toInt() xor 1).toByte() },
+                "compressed" to changed { it[1568] = 2 },
+                "x above p" to changed { it.fill(-1, 1569, 1617) },
+                "y above p" to changed { it.fill(-1, 1617, 1665) },
+                "all zero" to changed { it.fill(0, 1568, 1665) },
+            )
+        for ((what, enc) in malformed) {
+            assertNull(hpke.openOrNull(enc, sk, none, none, sealed.ciphertext), what)
+            assertNull(hpke.openOrNull(enc, privateKey, none, none, sealed.ciphertext), what)
+            assertFailsWith<IllegalArgumentException>(what) { hpke.open(enc, sk, none, none, sealed.ciphertext) }
+            assertFailsWith<IllegalArgumentException>(what) { hpke.open(enc, privateKey, none, none, sealed.ciphertext) }
+        }
+
+        val enc = malformed.first().second
+        for (size in listOf(0, 1568, 1664, 1666)) {
+            assertFailsWith<IllegalArgumentException> { hpke.openOrNull(enc.copyOf(size), sk, none, none, sealed.ciphertext) }
+            assertFailsWith<IllegalArgumentException> { hpke.openOrNull(enc.copyOf(size), privateKey, none, none, sealed.ciphertext) }
+        }
+        assertFailsWith<IllegalArgumentException> { hpke.openOrNull(enc, sk.copyOf(31), none, none, sealed.ciphertext) }
+        val exportOnly = Hpke(HpkeKem.MLKEM1024_P384, HpkeKdf.HKDF_SHA384, HpkeAead.EXPORT_ONLY)
+        assertFailsWith<IllegalArgumentException> { exportOnly.openOrNull(enc, sk, none, none, sealed.ciphertext) }
+        val mlKem = Hpke(HpkeKem.ML_KEM_1024, HpkeKdf.HKDF_SHA384, HpkeAead.AES_256_GCM)
+        assertFailsWith<IllegalArgumentException> { mlKem.openOrNull(enc, privateKey, none, none, sealed.ciphertext) }
+        privateKey.wipe()
+        assertFailsWith<IllegalStateException> { hpke.openOrNull(enc, privateKey, none, none, sealed.ciphertext) }
+    }
+
     @Test
     fun mlKem1024P384DeriveKeyPairIsDeterministicAndSeedSized() {
         val hpke = Hpke(HpkeKem.MLKEM1024_P384, HpkeKdf.HKDF_SHA384, HpkeAead.AES_256_GCM)

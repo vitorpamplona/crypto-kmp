@@ -76,6 +76,18 @@ public object MlKem1024P384 {
             false
         }
 
+    /**
+     * Whether the P-384 half of a 1,665-byte [ciphertext] is an uncompressed point on the curve, the
+     * one check [decapsulate] makes on a ciphertext of the right size. Its ML-KEM half has none.
+     */
+    internal fun hasValidPoint(ciphertext: ByteArray): Boolean =
+        try {
+            P384.curve.decodePoint(ciphertext.copyOfRange(MlKem1024.CIPHERTEXT_SIZE, CIPHERTEXT_SIZE))
+            true
+        } catch (_: IllegalArgumentException) {
+            false
+        }
+
     /** Encapsulates a fresh shared secret to [publicKey]. */
     public fun encapsulate(publicKey: ByteArray): MlKem1024P384Encapsulation = encapsulate(PublicKey.fromBytes(publicKey))
 

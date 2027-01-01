@@ -107,9 +107,10 @@ ladder. Each operation is checked once, at first use, against the Kotlin code's 
 inputs (stored, so the check runs no Kotlin ML-KEM or ML-DSA), and any call the provider throws
 on runs the Kotlin code, so the bytes and exceptions are the same everywhere.
 
-X-Wing, and HPKE with X-Wing or ML-KEM-1024, follow IETF drafts (draft-connolly-cfrg-xwing-kem and
-draft-ietf-hpke-pq), not finished standards. If a draft changes, a later release may give other
-bytes, and what was encrypted with an earlier one may not open.
+X-Wing, MLKEM1024-P384, and HPKE with either of them or with ML-KEM-1024, follow IETF drafts
+(draft-connolly-cfrg-xwing-kem, draft-irtf-cfrg-concrete-hybrid-kems and draft-ietf-hpke-pq), not
+finished standards. If a draft changes, a later release may give other bytes, and what was encrypted
+with an earlier one may not open.
 
 On the web everything but the random numbers is Kotlin: Web Crypto's digests and ciphers are
 async-only (they return a `Promise`), so they can't sit behind this synchronous API. Kotlin/JS has
