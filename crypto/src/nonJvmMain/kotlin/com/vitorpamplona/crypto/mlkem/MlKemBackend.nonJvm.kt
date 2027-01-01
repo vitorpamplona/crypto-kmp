@@ -24,3 +24,5 @@ package com.vitorpamplona.crypto.mlkem
 // is Swift-only), and neither Linux nor the web has a platform library to call.
 internal actual val platformMlKem768: MlKemBackend? = null
 internal actual val platformMlKem1024: MlKemBackend? = null
+
+internal actual val platformMlKem1024ForParsedKeys: MlKemBackend? get() = null

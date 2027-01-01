@@ -23,6 +23,7 @@ package com.vitorpamplona.crypto.mldsa
 import com.vitorpamplona.crypto.GivenBytes
 import com.vitorpamplona.crypto.JcaCheckVectors
 import com.vitorpamplona.crypto.JcaKey
+import com.vitorpamplona.crypto.JcaSelection
 import com.vitorpamplona.crypto.KotlinOnly
 import com.vitorpamplona.crypto.PlatformKey
 import com.vitorpamplona.crypto.detectOrNull
@@ -41,8 +42,14 @@ import java.security.spec.X509EncodedKeySpec
 internal actual val platformMlDsa44: MlDsaBackend?
     get() = if (KotlinOnly.isActive) null else JcaMlDsa44.selected
 
+internal actual val platformMlDsa44ForParsedVerify: MlDsaBackend?
+    get() = if (KotlinOnly.isActive) null else JcaMlDsa44.selectedForParsedVerify
+
 internal actual val platformMlDsa87: MlDsaBackend?
     get() = if (KotlinOnly.isActive) null else JcaMlDsa87.selected
+
+internal actual val platformMlDsa87ForParsedVerify: MlDsaBackend?
+    get() = if (KotlinOnly.isActive) null else JcaMlDsa87.selectedForParsedVerify
 
 /** JCA's ML-DSA-44 on this JVM or device; looked for on first use. */
 internal object JcaMlDsa44 : JcaMlDsa.Selection(JcaMlDsa.Parameters.ML_DSA_44)
@@ -199,13 +206,12 @@ internal class JcaMlDsa private constructor(
     /** One parameter set's backend: each object of it runs [find] when first used. */
     internal abstract class Selection(
         private val parameters: Parameters,
-    ) {
-        /** The backend in use; null runs the Kotlin code. Tests may swap it. */
-        @Volatile
-        internal var selected: MlDsaBackend? = find()
+    ) : JcaSelection<MlDsaBackend>() {
+        /** [selected] if it verifies with parsed keys. Only Android's own provider does, so a desktop JDK need not be asked. */
+        val selectedForParsedVerify: MlDsaBackend?
+            get() = selectedUnless(javaFeatureVersion > 0)?.takeIf { it.verifiesParsedKeys }
 
-        /** The first candidate that is present, worth it, and passes [check]; else null. */
-        fun find(): JcaMlDsa? =
+        override fun find(): JcaMlDsa? =
             detectOrNull {
                 CANDIDATES.firstNotNullOfOrNull { (name, worthIt) ->
                     Security.getProvider(name)?.takeIf { worthIt() }?.let { forProvider(it) }

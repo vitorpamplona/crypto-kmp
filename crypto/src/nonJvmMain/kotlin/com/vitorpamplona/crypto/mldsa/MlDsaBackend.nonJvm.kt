@@ -24,3 +24,7 @@ package com.vitorpamplona.crypto.mldsa
 // is Swift-only), and neither Linux nor the web has a platform library to call.
 internal actual val platformMlDsa44: MlDsaBackend? = null
 internal actual val platformMlDsa87: MlDsaBackend? = null
+
+internal actual val platformMlDsa44ForParsedVerify: MlDsaBackend? get() = null
+
+internal actual val platformMlDsa87ForParsedVerify: MlDsaBackend? get() = null

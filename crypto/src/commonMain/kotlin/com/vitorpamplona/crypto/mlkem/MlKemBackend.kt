@@ -88,3 +88,6 @@ internal expect val platformMlKem768: MlKemBackend?
 
 /** JCA's ML-KEM-1024 on the same terms as [platformMlKem768]. */
 internal expect val platformMlKem1024: MlKemBackend?
+
+/** [platformMlKem1024] if it takes parsed keys; null, without loading or checking it, where that is known not to. */
+internal expect val platformMlKem1024ForParsedKeys: MlKemBackend?

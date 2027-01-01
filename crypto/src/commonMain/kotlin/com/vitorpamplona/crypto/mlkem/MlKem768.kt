@@ -47,7 +47,7 @@ public object MlKem768 {
     public const val SEED_SIZE: Int = 64
     public const val ENCAPSULATION_RANDOMNESS_SIZE: Int = 32
 
-    private val core = MlKemCore("ML-KEM-768", k = 3, du = 10, dv = 4) { platformMlKem768 }
+    private val core = MlKemCore("ML-KEM-768", k = 3, du = 10, dv = 4, { platformMlKem768 })
 
     /** A new key pair from fresh randomness. */
     public fun generateKeyPair(): MlKemKeyPair = core.generateKeyPair()

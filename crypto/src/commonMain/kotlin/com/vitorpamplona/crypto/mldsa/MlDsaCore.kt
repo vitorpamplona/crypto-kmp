@@ -48,6 +48,11 @@ internal class MlDsaCore(
     private val cTildeBytes: Int,
     /** The platform's implementation of this parameter set, asked on every call (tests swap it); null runs Kotlin. */
     private val platform: () -> MlDsaBackend?,
+    /**
+     * [platform]'s backend if it verifies with parsed keys ([MlDsaBackend.verifiesParsedKeys]), else
+     * null: a parameter of its own so that a platform which knows the answer need not load its backend.
+     */
+    private val platformForParsedVerify: () -> MlDsaBackend?,
 ) {
     private val beta = tau * ETA
     private val gamma1 = 1 shl gamma1Bits
@@ -247,7 +252,7 @@ internal class MlDsaCore(
     ): Boolean {
         if (context.size > MAX_CONTEXT_SIZE || signature.size != signatureSize) return false
         if (context.isEmpty()) {
-            platform()?.takeIf { it.verifiesParsedKeys }?.let { backend ->
+            platformForParsedVerify()?.let { backend ->
                 val handle = publicKey.platform.get(backend) { backend.publicKey(publicKey.encoded) }
                 if (handle != null) backend.verify(handle, message, signature)?.let { return it }
             }

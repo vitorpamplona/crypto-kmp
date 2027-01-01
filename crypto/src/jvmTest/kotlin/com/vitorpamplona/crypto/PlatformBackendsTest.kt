@@ -207,6 +207,30 @@ class PlatformBackendsTest {
     }
 
     @Test
+    fun parsedKeysDoNotLoadABackendThatLeavesThemToKotlin() {
+        if (!jdkHasPostQuantum) return
+        // OpenJDK's would take 0.1 s to load and check, for nothing.
+        assertNull(JcaMlKem1024.selectedForParsedKeys)
+        for (set in MLDSA) assertNull(set.selectedForParsedVerify)
+        var looked = 0
+        val selection =
+            object : JcaSelection<String>() {
+                override fun find(): String = "found".also { looked++ }
+
+                fun unless(useless: Boolean) = selectedUnless(useless)
+            }
+        assertNull(selection.unless(true))
+        assertEquals(0, looked)
+        assertEquals("found", selection.unless(false))
+        assertEquals("found", selection.selected)
+        assertEquals(1, looked)
+        selection.selected = "swapped"
+        assertEquals("swapped", selection.unless(true))
+        selection.selected = null
+        assertNull(selection.selected)
+    }
+
+    @Test
     fun sunEcTakesDerX25519Keys() {
         // Conscrypt takes raw keys; SunEC refuses them, so its backend uses RFC 8410's DER.
         assertFalse(assertNotNull(JcaX25519.forProvider(Security.getProvider("SunEC"))).raw)

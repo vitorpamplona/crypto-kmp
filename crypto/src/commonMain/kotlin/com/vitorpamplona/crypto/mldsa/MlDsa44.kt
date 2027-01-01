@@ -55,7 +55,7 @@ public object MlDsa44 {
 
     /** The operations; internal so that tests reach FIPS 204's internal and external-mu interfaces. */
     internal val core =
-        MlDsaCore("ML-DSA-44", k = 4, l = 4, tau = 39, gamma1Bits = 17, gamma2 = (Q - 1) / 88, omega = 80, cTildeBytes = 32) { platformMlDsa44 }
+        MlDsaCore("ML-DSA-44", k = 4, l = 4, tau = 39, gamma1Bits = 17, gamma2 = (Q - 1) / 88, omega = 80, cTildeBytes = 32, { platformMlDsa44 }, { platformMlDsa44ForParsedVerify })
 
     /** A new key pair from 32 fresh random bytes. */
     public fun generateKeyPair(): MlDsaKeyPair = core.generateKeyPair()

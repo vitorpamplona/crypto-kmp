@@ -23,6 +23,7 @@ package com.vitorpamplona.crypto.mlkem
 import com.vitorpamplona.crypto.GivenBytes
 import com.vitorpamplona.crypto.JcaCheckVectors
 import com.vitorpamplona.crypto.JcaKey
+import com.vitorpamplona.crypto.JcaSelection
 import com.vitorpamplona.crypto.KotlinOnly
 import com.vitorpamplona.crypto.PlatformKey
 import com.vitorpamplona.crypto.destroyQuietly
@@ -48,6 +49,9 @@ internal actual val platformMlKem768: MlKemBackend?
 
 internal actual val platformMlKem1024: MlKemBackend?
     get() = if (KotlinOnly.isActive) null else JcaMlKem1024.selected
+
+internal actual val platformMlKem1024ForParsedKeys: MlKemBackend?
+    get() = if (KotlinOnly.isActive) null else JcaMlKem1024.selectedForParsedKeys
 
 /** JCA's ML-KEM-768 on this JVM or device; looked for on first use. */
 internal object JcaMlKem768 : JcaMlKem.Selection(JcaMlKem.Parameters.ML_KEM_768)
@@ -333,13 +337,15 @@ internal class JcaMlKem private constructor(
     /** One parameter set's backend: each object of it runs [find] when first used. */
     internal abstract class Selection(
         private val parameters: Parameters,
-    ) {
-        /** The backend in use; null runs the Kotlin code. Tests may swap it. */
-        @Volatile
-        internal var selected: MlKemBackend? = find()
+    ) : JcaSelection<MlKemBackend>() {
+        /**
+         * [selected] if it takes parsed keys. A desktop JDK's answer is [Parameters.openJdkTakesParsedKeys],
+         * without asking JCA for its providers, which takes 40 ms the first time.
+         */
+        val selectedForParsedKeys: MlKemBackend?
+            get() = selectedUnless(javaFeatureVersion > 0 && !parameters.openJdkTakesParsedKeys)?.takeIf { it.takesParsedKeys }
 
-        /** The first candidate that is present, worth it, and passes [check]; else null. */
-        fun find(): JcaMlKem? =
+        override fun find(): JcaMlKem? =
             detectOrNull {
                 CANDIDATES.firstNotNullOfOrNull { (name, worthIt) ->
                     Security.getProvider(name)?.takeIf { worthIt() }?.let { forProvider(it) }

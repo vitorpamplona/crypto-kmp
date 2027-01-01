@@ -47,6 +47,11 @@ internal class MlKemCore(
     private val dv: Int,
     /** The platform's implementation of this parameter set, asked on every call (tests swap it); null runs Kotlin. */
     private val platform: () -> MlKemBackend?,
+    /**
+     * [platform]'s backend if it takes parsed keys ([MlKemBackend.takesParsedKeys]), else null: a
+     * parameter of its own so that a platform which knows the answer need not load its backend.
+     */
+    val platformForParsedKeys: () -> MlKemBackend? = { platform()?.takeIf { it.takesParsedKeys } },
 ) {
     /** The bytes of t-hat or s-hat, [k] polynomials of twelve-bit coefficients. */
     private val polyVecBytes = k * POLY_BYTES
@@ -57,9 +62,6 @@ internal class MlKemCore(
     val encapsulationKeySize: Int = polyVecBytes + 32
     val decapsulationKeySize: Int = polyVecBytes + encapsulationKeySize + 64
     val ciphertextSize: Int = k * uBytes + dv * N / 8
-
-    /** [platform]'s backend if it should take parsed keys too ([MlKemBackend.takesParsedKeys]). */
-    fun platformForParsedKeys(): MlKemBackend? = platform()?.takeIf { it.takesParsedKeys }
 
     fun generateKeyPair(): MlKemKeyPair = keyPairFromSeed(RandomInstance.bytes(SEED_SIZE))
 

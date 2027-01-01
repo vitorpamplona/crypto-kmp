@@ -78,5 +78,11 @@ internal fun MlDsaBackend.verify(
 /** JCA's ML-DSA-44 on the JVM and Android where it is present, agrees and is faster; else null. */
 internal expect val platformMlDsa44: MlDsaBackend?
 
+/** [platformMlDsa44] if it verifies with parsed keys; null, without loading or checking it, where that is known not to. */
+internal expect val platformMlDsa44ForParsedVerify: MlDsaBackend?
+
 /** JCA's ML-DSA-87 on the same terms as [platformMlDsa44]. */
 internal expect val platformMlDsa87: MlDsaBackend?
+
+/** [platformMlDsa87] if it verifies with parsed keys; null, without loading or checking it, where that is known not to. */
+internal expect val platformMlDsa87ForParsedVerify: MlDsaBackend?
