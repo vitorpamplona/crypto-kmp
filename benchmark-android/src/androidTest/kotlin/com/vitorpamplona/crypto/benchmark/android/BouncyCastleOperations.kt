@@ -29,6 +29,7 @@ import org.bouncycastle.crypto.digests.SHA512Digest
 import org.bouncycastle.crypto.digests.SHAKEDigest
 import org.bouncycastle.crypto.ec.CustomNamedCurves
 import org.bouncycastle.crypto.engines.AESEngine
+import org.bouncycastle.crypto.generators.Argon2BytesGenerator
 import org.bouncycastle.crypto.generators.HKDFBytesGenerator
 import org.bouncycastle.crypto.hpke.HPKE
 import org.bouncycastle.crypto.kems.MLKEMExtractor
@@ -37,6 +38,7 @@ import org.bouncycastle.crypto.macs.HMac
 import org.bouncycastle.crypto.modes.ChaCha20Poly1305
 import org.bouncycastle.crypto.modes.GCMBlockCipher
 import org.bouncycastle.crypto.params.AEADParameters
+import org.bouncycastle.crypto.params.Argon2Parameters
 import org.bouncycastle.crypto.params.ECDomainParameters
 import org.bouncycastle.crypto.params.ECPrivateKeyParameters
 import org.bouncycastle.crypto.params.ECPublicKeyParameters
@@ -114,6 +116,23 @@ class BouncyCastleOperations : Operations {
         val hkdf = HKDFBytesGenerator(SHA256Digest())
         hkdf.init(HKDFParameters(Inputs.hmacKey, Inputs.aad, Inputs.aad))
         return ByteArray(32).also { hkdf.generateBytes(it, 0, 32) }
+    }
+
+    override fun argon2id(): ByteArray {
+        val out = ByteArray(32)
+        Argon2BytesGenerator().run {
+            init(
+                Argon2Parameters
+                    .Builder(Argon2Parameters.ARGON2_id)
+                    .withSalt(Inputs.argon2Salt)
+                    .withMemoryAsKB(Inputs.ARGON2_MEMORY_KIB)
+                    .withIterations(Inputs.ARGON2_ITERATIONS)
+                    .withParallelism(1)
+                    .build(),
+            )
+            generateBytes(Inputs.password, out)
+        }
+        return out
     }
 
     override fun aesGcm1k() = aesGcm(Inputs.message1k)

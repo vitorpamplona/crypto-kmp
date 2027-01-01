@@ -52,6 +52,16 @@ external object NobleHkdf {
     ): dynamic
 }
 
+@JsModule("@noble/hashes/argon2.js")
+@JsNonModule
+external object NobleArgon2 {
+    fun argon2id(
+        password: dynamic,
+        salt: dynamic,
+        options: dynamic,
+    ): dynamic
+}
+
 @JsModule("@noble/ciphers/aes.js")
 @JsNonModule
 external object NobleAes {

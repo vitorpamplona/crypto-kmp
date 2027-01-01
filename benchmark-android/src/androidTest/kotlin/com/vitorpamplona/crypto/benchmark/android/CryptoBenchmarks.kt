@@ -51,6 +51,8 @@ abstract class CryptoBenchmark(
 
     @Test fun hkdfSha256() = measure { hkdfSha256() }
 
+    @Test fun argon2id() = measure { argon2id() }
+
     @Test fun aesGcm1k() = measure { aesGcm1k() }
 
     @Test fun aesGcm16k() = measure { aesGcm16k() }

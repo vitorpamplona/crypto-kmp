@@ -142,3 +142,24 @@ internal fun mulHi32(
     val carry = ((hl and 0xFFFF) + (lh and 0xFFFF) + (ll ushr 16)) ushr 16
     return aHi * bHi + (hl shr 16) + (lh shr 16) + carry
 }
+
+/**
+ * The high 32 bits of the product of [a] and [b] read as unsigned, from 32-bit operations alone:
+ * Argon2's 32x32-bit products on Kotlin/JS, and its block index everywhere. Constant time for the
+ * reasons [mulHi32] is.
+ *
+ * Schoolbook on 16-bit halves: a 16x16-bit product plus a 16-bit carry is at most
+ * (2^16 - 1)^2 + 2^16 - 1 < 2^32, so every partial sum fits in 32 unsigned bits.
+ */
+internal fun mulHiUnsigned(
+    a: Int,
+    b: Int,
+): Int {
+    val aLo = a and 0xFFFF
+    val aHi = a ushr 16
+    val bLo = b and 0xFFFF
+    val bHi = b ushr 16
+    val hl = aHi * bLo + ((aLo * bLo) ushr 16)
+    val lh = aLo * bHi + (hl and 0xFFFF)
+    return aHi * bHi + (hl ushr 16) + (lh ushr 16)
+}

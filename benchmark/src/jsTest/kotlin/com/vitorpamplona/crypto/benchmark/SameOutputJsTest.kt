@@ -40,6 +40,8 @@ class SameOutputJsTest {
         same(kmp().sha512(), noble().sha512(), node().sha512(), nacl().sha512())
         same(kmp().hmacSha256(), noble().hmacSha256(), node().hmacSha256())
         same(kmp().hkdfSha256(), noble().hkdfSha256(), node().hkdfSha256())
+        same(kmp().argon2id(), noble().argon2id())
+        if (node().hasPostQuantum) same(kmp().argon2id(), node().argon2id())
     }
 
     @Test

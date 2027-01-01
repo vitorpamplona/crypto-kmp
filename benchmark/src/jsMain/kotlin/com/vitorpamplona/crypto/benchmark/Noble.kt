@@ -35,6 +35,8 @@ class Noble {
     private val aesKey = uint8(Inputs.aesKey)
     private val chachaKey = uint8(Inputs.chachaKey)
     private val hmacKey = uint8(Inputs.hmacKey)
+    private val password = uint8(Inputs.password)
+    private val argon2Salt = uint8(Inputs.argon2Salt)
     private val xNonce = uint8(ByteArray(24) { it.toByte() })
     private val x25519Private = uint8(Inputs.x25519Private)
     private val x25519Public = uint8(Inputs.x25519Public)
@@ -88,6 +90,16 @@ class Noble {
 
     @Benchmark
     fun hkdfSha256(): Any = NobleHkdf.hkdf(NobleSha2.asDynamic().sha256, hmacKey, aad, aad, 32)
+
+    @Benchmark
+    fun argon2id(): Any {
+        val options = js("({})")
+        options.t = Inputs.ARGON2_ITERATIONS
+        options.m = Inputs.ARGON2_MEMORY_KIB
+        options.p = 1
+        options.dkLen = 32
+        return NobleArgon2.argon2id(password, argon2Salt, options)
+    }
 
     @Benchmark
     fun aesGcm1k(): Any = NobleAes.gcm(aesKey, uint8(nonces.next()), aad).encrypt(message1k)

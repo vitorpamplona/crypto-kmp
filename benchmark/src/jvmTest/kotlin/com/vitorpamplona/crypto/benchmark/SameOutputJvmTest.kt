@@ -44,6 +44,7 @@ class SameOutputJvmTest {
         assertContentEquals(kmp().hmacSha256(), jca().hmacSha256())
         assertContentEquals(kmp().hmacSha256(), bc().hmacSha256())
         assertContentEquals(kmp().hkdfSha256(), bc().hkdfSha256())
+        assertContentEquals(kmp().argon2id(), bc().argon2id())
     }
 
     @Test

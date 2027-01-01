@@ -33,6 +33,7 @@ import com.vitorpamplona.crypto.hpke.HpkeAead
 import com.vitorpamplona.crypto.hpke.HpkeKdf
 import com.vitorpamplona.crypto.hpke.HpkeKem
 import com.vitorpamplona.crypto.hpke.HpkeSealed
+import com.vitorpamplona.crypto.kdf.Argon2id
 import com.vitorpamplona.crypto.kdf.Hkdf
 import com.vitorpamplona.crypto.mac.MacInstance
 import com.vitorpamplona.crypto.mldsa.MlDsa44
@@ -156,6 +157,9 @@ class CryptoKmp {
         val hkdf = Hkdf()
         return hkdf.expand(hkdf.extract(Inputs.hmacKey, Inputs.aad), Inputs.aad, 32)
     }
+
+    @Benchmark
+    fun argon2id(): ByteArray = Argon2id.derive(Inputs.password, Inputs.argon2Salt, Inputs.ARGON2_MEMORY_KIB, Inputs.ARGON2_ITERATIONS, 1)
 
     @Benchmark
     fun aesGcm1k(): ByteArray = AESGCM(Inputs.aesKey, nonces.next()).encrypt(Inputs.message1k, Inputs.aad)

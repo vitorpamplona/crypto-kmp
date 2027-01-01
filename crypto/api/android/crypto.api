@@ -297,6 +297,15 @@ public final class com/vitorpamplona/crypto/hpke/HpkeSealed {
 	public final fun getEnc ()[B
 }
 
+public final class com/vitorpamplona/crypto/kdf/Argon2id {
+	public static final field INSTANCE Lcom/vitorpamplona/crypto/kdf/Argon2id;
+	public static final field MIN_OUTPUT_LENGTH I
+	public static final field MIN_SALT_SIZE I
+	public final fun derive ([B[BIIII[B[B)[B
+	public static synthetic fun derive$default (Lcom/vitorpamplona/crypto/kdf/Argon2id;[B[BIIII[B[BILjava/lang/Object;)[B
+	public final fun getMAX_MEMORY_KIB ()I
+}
+
 public final class com/vitorpamplona/crypto/kdf/Hkdf {
 	public fun <init> ()V
 	public fun <init> (Ljava/lang/String;)V

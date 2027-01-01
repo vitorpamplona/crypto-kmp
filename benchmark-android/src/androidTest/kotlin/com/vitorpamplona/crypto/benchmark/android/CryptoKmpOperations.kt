@@ -32,6 +32,7 @@ import com.vitorpamplona.crypto.hpke.Hpke
 import com.vitorpamplona.crypto.hpke.HpkeAead
 import com.vitorpamplona.crypto.hpke.HpkeKdf
 import com.vitorpamplona.crypto.hpke.HpkeKem
+import com.vitorpamplona.crypto.kdf.Argon2id
 import com.vitorpamplona.crypto.kdf.Hkdf
 import com.vitorpamplona.crypto.mac.MacInstance
 import com.vitorpamplona.crypto.mldsa.MlDsa44
@@ -85,6 +86,8 @@ class CryptoKmpOperations : Operations {
         val hkdf = Hkdf()
         return hkdf.expand(hkdf.extract(Inputs.hmacKey, Inputs.aad), Inputs.aad, 32)
     }
+
+    override fun argon2id() = Argon2id.derive(Inputs.password, Inputs.argon2Salt, Inputs.ARGON2_MEMORY_KIB, Inputs.ARGON2_ITERATIONS, 1)
 
     override fun aesGcm1k() = AESGCM(Inputs.aesKey, nonces.next()).encrypt(Inputs.message1k, Inputs.aad)
 

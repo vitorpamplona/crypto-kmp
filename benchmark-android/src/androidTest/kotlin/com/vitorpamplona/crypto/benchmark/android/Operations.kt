@@ -34,6 +34,8 @@ interface Operations {
 
     fun hkdfSha256(): ByteArray?
 
+    fun argon2id(): ByteArray? = null
+
     fun aesGcm1k(): ByteArray?
 
     fun aesGcm16k(): ByteArray?
@@ -150,6 +152,12 @@ object Inputs {
     // RFC 8032 §7.1, test 1, and its public key.
     val ed25519Seed = hex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
     val ed25519Public = hex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")
+
+    // Argon2id: OWASP's 19 MiB, two iterations and one lane.
+    val password = "correct horse battery staple".encodeToByteArray()
+    val argon2Salt = ByteArray(16) { (it + 8).toByte() }
+    const val ARGON2_MEMORY_KIB = 19456
+    const val ARGON2_ITERATIONS = 2
 
     // Post-quantum, as in :benchmark: fixed seeds, and HPKE's 64-byte message under 16 bytes of
     // info and of AAD.
