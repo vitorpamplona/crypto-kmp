@@ -246,6 +246,7 @@ class PostQuantumJvmTest {
         // DeriveKeyPair gives the same keys.
         assertContentEquals(kmp.hpkeXWingDeriveKeyPair(), bc.hpkeXWingDeriveKeyPair())
         assertContentEquals(kmp.hpkeMlKem1024DeriveKeyPair(), bc.hpkeMlKem1024DeriveKeyPair())
+        assertContentEquals(kmp.hpkeMlKem1024P384DeriveKeyPair(), bc.hpkeMlKem1024P384DeriveKeyPair())
         assertContentEquals(kmp.hpkeX25519Keys.second, bc.hpkeX25519.serializePublicKey(bc.hpkeX25519Keys.public))
 
         // With a fixed ephemeral, SetupBaseS and Seal give the same enc and ciphertext.
@@ -265,6 +266,7 @@ class PostQuantumJvmTest {
         for ((kmpHpke, keys, bcHpke, bcKeys) in listOf(
             Quad(kmp.hpkeXWing, kmp.hpkeXWingKeys, bc.hpkeXWing, bc.hpkeXWingKeys),
             Quad(kmp.hpkeMlKem1024, kmp.hpkeMlKem1024Keys, bc.hpkeMlKem1024, bc.hpkeMlKem1024Keys),
+            Quad(kmp.hpkeMlKem1024P384, kmp.hpkeMlKem1024P384Keys, bc.hpkeMlKem1024P384, bc.hpkeMlKem1024P384Keys),
             Quad(kmp.hpkeX25519, kmp.hpkeX25519Keys, bc.hpkeX25519, bc.hpkeX25519Keys),
         )) {
             val sealed = kmpHpke.seal(keys.second, Inputs.hpkeInfo, Inputs.aad, Inputs.hpkeMessage)
@@ -277,30 +279,42 @@ class PostQuantumJvmTest {
         assertContentEquals(Inputs.hpkeMessage, bc.hpkeXWingOpen())
         assertContentEquals(Inputs.hpkeMessage, kmp.hpkeMlKem1024Open())
         assertContentEquals(Inputs.hpkeMessage, bc.hpkeMlKem1024Open())
+        assertContentEquals(Inputs.hpkeMessage, kmp.hpkeMlKem1024P384Open())
+        assertContentEquals(Inputs.hpkeMessage, bc.hpkeMlKem1024P384Open())
         assertContentEquals(Inputs.hpkeMessage, bc.hpkeX25519Open())
     }
 
     /**
-     * HPKE with ML-KEM-1024 on random ikm, randomness, info, aad and messages, every KDF and
-     * AEAD: the same keys, enc, ciphertexts and exports as Bouncy Castle, which opens them.
+     * HPKE with ML-KEM-1024 and with MLKEM1024-P384 on random ikm, randomness, info, aad and
+     * messages, every KDF and AEAD: the same keys, enc, ciphertexts and exports as Bouncy Castle,
+     * which opens them.
      */
     @Test
     fun hpkeMlKem1024OnRandomInputs() {
+        hpkeOnRandomInputs(HpkeKem.ML_KEM_1024, HPKE.kem_ML_KEM_1024, 32)
+        hpkeOnRandomInputs(HpkeKem.MLKEM1024_P384, HPKE.kem_MLKEM1024_P384, 80)
+    }
+
+    private fun hpkeOnRandomInputs(
+        kem: HpkeKem,
+        bcKem: Short,
+        randomnessSize: Int,
+    ) {
         val random = Random(1024)
         val kdfs = listOf(HpkeKdf.HKDF_SHA256, HpkeKdf.HKDF_SHA384, HpkeKdf.HKDF_SHA512)
         val aeads = listOf(HpkeAead.AES_128_GCM, HpkeAead.AES_256_GCM, HpkeAead.CHACHA20_POLY1305)
         repeat(90) { i ->
             val kdf = kdfs[i % 3]
             val aead = aeads[i / 3 % 3]
-            val hpke = Hpke(HpkeKem.ML_KEM_1024, kdf, aead)
-            val bcHpke = HPKE(HPKE.mode_base, HPKE.kem_ML_KEM_1024, kdf.id.toShort(), aead.id.toShort())
+            val hpke = Hpke(kem, kdf, aead)
+            val bcHpke = HPKE(HPKE.mode_base, bcKem, kdf.id.toShort(), aead.id.toShort())
             val ikm = random.nextBytes(32 + random.nextInt(64))
             val (sk, pk) = hpke.deriveKeyPair(ikm)
             val bcKeys = bcHpke.deriveKeyPair(ikm)
             assertContentEquals(bcHpke.serializePublicKey(bcKeys.public), pk, "case $i pk")
             assertContentEquals(bcHpke.serializePrivateKey(bcKeys.private), sk, "case $i sk")
             val info = random.nextBytes(random.nextInt(100))
-            val m = random.nextBytes(32)
+            val m = random.nextBytes(randomnessSize)
             val (enc, sender) = hpke.setupSender(pk, info, m)
             val bcSender = bcHpke.setupBaseS(bcKeys.public, info, m)
             assertContentEquals(bcSender.encapsulation, enc, "case $i enc")

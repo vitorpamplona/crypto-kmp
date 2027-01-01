@@ -106,7 +106,7 @@ internal class EcCurve(
     }
 
     /** The point [encoded] holds, after RFC 8446 §4.2.8.2's checks; public data, so they may branch. */
-    private fun decodePoint(encoded: ByteArray): EcPoint {
+    fun decodePoint(encoded: ByteArray): EcPoint {
         require(encoded.size == publicKeySize) { "$name public key must be $publicKeySize bytes, was ${encoded.size}" }
         require(encoded[0] == 0x04.toByte()) { "$name public key must be an uncompressed point (0x04)" }
         require(belowP(encoded, 1) && belowP(encoded, 1 + size)) { "$name public key has a coordinate at or above p" }

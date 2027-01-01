@@ -85,7 +85,8 @@ commit it. Version 2.1.1 is on Nostr only; Maven Central has up to 2.1.0 and eve
 | ML-DSA-44 (FIPS 204, pure, hedged or deterministic, `MlDsa44`) | `mldsa` | JCA on Java 21+ (sign; verify of a byte-array key, as a parsed key verifies faster on Kotlin; empty context), Android's Conscrypt (verify), else Kotlin, constant-time | Kotlin, constant-time | Kotlin, constant-time | Kotlin, constant-time |
 | ML-DSA-87 (FIPS 204, pure, hedged or deterministic, `MlDsa87`) | `mldsa` | Kotlin, constant-time | Kotlin, constant-time | Kotlin, constant-time | Kotlin, constant-time |
 | X-Wing (draft-connolly-cfrg-xwing-kem-06, `XWing`) | `xwing` | on the ML-KEM and X25519 above | Kotlin | Kotlin | Kotlin |
-| HPKE base mode (RFC 9180; DHKEM(X25519), X-Wing or ML-KEM-1024, HKDF-SHA256/384/512, AES-GCM, ChaCha20-Poly1305, export-only) | `hpke` | on the above | on the above | on the above | on the above |
+| MLKEM1024-P384 (draft-irtf-cfrg-concrete-hybrid-kems, `MlKem1024P384`) | `hybrid` | Kotlin | Kotlin | Kotlin | Kotlin |
+| HPKE base mode (RFC 9180; DHKEM(X25519), X-Wing, ML-KEM-1024 or MLKEM1024-P384, HKDF-SHA256/384/512, AES-GCM, ChaCha20-Poly1305, export-only) | `hpke` | on the above | on the above | on the above | on the above |
 | Secure random (`RandomInstance`) | `random` | `java.security.SecureRandom` | `SecRandomCopyBytes` | `getrandom(2)` | `crypto.getRandomValues` |
 
 Packages are under `com.vitorpamplona.crypto`.
@@ -106,9 +107,10 @@ ladder. Each operation is checked once, at first use, against the Kotlin code's 
 inputs (stored, so the check runs no Kotlin ML-KEM or ML-DSA), and any call the provider throws
 on runs the Kotlin code, so the bytes and exceptions are the same everywhere.
 
-X-Wing, and HPKE with X-Wing or ML-KEM-1024, follow IETF drafts (draft-connolly-cfrg-xwing-kem and
-draft-ietf-hpke-pq), not finished standards. If a draft changes, a later release may give other
-bytes, and what was encrypted with an earlier one may not open.
+X-Wing, MLKEM1024-P384, and HPKE with either of them or with ML-KEM-1024, follow IETF drafts
+(draft-connolly-cfrg-xwing-kem, draft-irtf-cfrg-concrete-hybrid-kems and draft-ietf-hpke-pq), not
+finished standards. If a draft changes, a later release may give other bytes, and what was encrypted
+with an earlier one may not open.
 
 On the web everything but the random numbers is Kotlin: Web Crypto's digests and ciphers are
 async-only (they return a `Promise`), so they can't sit behind this synchronous API. Kotlin/JS has
@@ -257,9 +259,10 @@ through the external, internal and external-mu interfaces, deterministic and hed
 verification) and of Wycheproof's `mlkem_768_*`, `mlkem_1024_*`, `mldsa_44_*` and `mldsa_87_*` sets (modulus overflows,
 malleable ciphertexts, invalid hint encodings, infinity-norm violations, malformed keys);
 `scripts/pq/generate.py` picks the subset and replaces large expected outputs by their SHA-256.
-X-Wing runs the vectors of draft-connolly-cfrg-xwing-kem-06, HPKE the RFC 9180 base-mode
-DHKEM(X25519) vectors for every KDF and AEAD pair and draft-ietf-hpke-pq's for X-Wing and
-ML-KEM-1024, and SHA-3 the FIPS 202 examples. The
+X-Wing runs the vectors of draft-connolly-cfrg-xwing-kem-06, MLKEM1024-P384 those of
+draft-irtf-cfrg-concrete-hybrid-kems with the negative ones, HPKE the RFC 9180 base-mode
+DHKEM(X25519) vectors for every KDF and AEAD pair and draft-ietf-hpke-pq's for X-Wing,
+ML-KEM-1024 and MLKEM1024-P384, and SHA-3 the FIPS 202 examples. The
 compression and decomposition helpers are checked against the FIPS formulas across `Z_q`.
 Argon2id runs RFC 9106 §5.3, with the memory after each pass, and the published vectors of the
 reference implementation, golang.org/x/crypto and libsodium; `scripts/argon2/derive.py` adds what
@@ -271,7 +274,7 @@ Each primitive also has negative tests (tampered tags, bad padding, wrong sizes,
 non-canonical points), and JVM tests compare AES, ChaCha20-Poly1305, X25519, Ed25519, SHA and
 HMAC with JCA on random inputs.
 
-The full official sets for SHA-3, SHAKE, ML-KEM-768, ML-KEM-1024, ML-DSA-44, ML-DSA-87, X-Wing, HPKE and HKDF are too
+The full official sets for SHA-3, SHAKE, ML-KEM-768, ML-KEM-1024, ML-DSA-44, ML-DSA-87, X-Wing, MLKEM1024-P384, HPKE and HKDF are too
 large for `commonTest`, so a separate JVM task runs them from a downloaded corpus: every
 ML-KEM-768, ML-KEM-1024, ML-DSA-44 and ML-DSA-87 ACVP group (including the `-tr1` revisions), all their Wycheproof
 cases, NIST CAVP and ACVP SHA-3/SHAKE (Monte Carlo, variable output, large-data tests), the

@@ -65,6 +65,10 @@ aa33eed988f9e305c73ec2e94d3fa8dccde4ca0cc9f3e38b42254e921893149d  src/draft-conn
 eb276df5f07a3937118c247171b0b0ab9142e60736a9c69409d753a00ce14927  src/draft-connolly-cfrg-xwing-kem/LICENSE.md
 409efe197550b22985b4a0419418a0c5f2c2b193426c55bd998399ec8d3e614d  src/draft-connolly-cfrg-xwing-kem/spec/test-vectors.json
 6290fa1276ce0be3bf7505c058242279faba0d500c0ddefab4cbcb1990d6dc5b  src/draft-connolly-cfrg-xwing-kem/spec/test-vectors.txt
+3584c26699df917c9b4cf29a351cf00fc7adffd1c0ce013c8b8e830959084203  src/draft-irtf-cfrg-concrete-hybrid-kems/CONTRIBUTING.md
+2152dcac5ed1985e13b4eb6ed050c2b22bb498eb593e0ddcec033925eeb15a76  src/draft-irtf-cfrg-concrete-hybrid-kems/LICENSE.md
+df6d8dcb2eaffb38a031cc91e28642a5c83a5660a4cc83712598cba5c477c362  src/draft-irtf-cfrg-concrete-hybrid-kems/negative-test-vectors.json
+253d2a118a63de98a838537838e70482c8de78bab5f584ac105edcb297b466fb  src/draft-irtf-cfrg-concrete-hybrid-kems/test-vectors.json
 0805c9a80972ea167f3c3b9aba0bbe8cc3f36387f57b6687c32c16b3f09dca1c  src/draft-irtf-cfrg-hpke/CONTRIBUTING.md
 211a08f62c037812d93fa3fe1cc8b080ed7ffbc1021eb982e8a78a895a467a3f  src/draft-irtf-cfrg-hpke/LICENSE.md
 61fc662f01996cd06d713dacf5e133167bd309a1f329442d53f1e21a47b3ede6  src/draft-irtf-cfrg-hpke/test-vectors.json

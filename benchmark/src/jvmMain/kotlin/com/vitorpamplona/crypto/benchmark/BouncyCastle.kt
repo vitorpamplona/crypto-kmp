@@ -107,12 +107,15 @@ class BouncyCastle {
     private lateinit var xWingCiphertext: ByteArray
     val hpkeXWing = HPKE(HPKE.mode_base, HPKE.kem_X_WING, HPKE.kdf_HKDF_SHA256, HPKE.aead_AES_GCM128)
     val hpkeMlKem1024 = HPKE(HPKE.mode_base, HPKE.kem_ML_KEM_1024, HPKE.kdf_HKDF_SHA384, HPKE.aead_AES_GCM256)
+    val hpkeMlKem1024P384 = HPKE(HPKE.mode_base, HPKE.kem_MLKEM1024_P384, HPKE.kdf_HKDF_SHA384, HPKE.aead_AES_GCM256)
     val hpkeX25519 = HPKE(HPKE.mode_base, HPKE.kem_X25519_SHA256, HPKE.kdf_HKDF_SHA256, HPKE.aead_AES_GCM128)
     lateinit var hpkeXWingKeys: AsymmetricCipherKeyPair
     lateinit var hpkeMlKem1024Keys: AsymmetricCipherKeyPair
+    lateinit var hpkeMlKem1024P384Keys: AsymmetricCipherKeyPair
     lateinit var hpkeX25519Keys: AsymmetricCipherKeyPair
     private lateinit var hpkeXWingSealed: Array<ByteArray>
     private lateinit var hpkeMlKem1024Sealed: Array<ByteArray>
+    private lateinit var hpkeMlKem1024P384Sealed: Array<ByteArray>
     private lateinit var hpkeX25519Sealed: Array<ByteArray>
 
     @Setup
@@ -126,9 +129,11 @@ class BouncyCastle {
         xWingCiphertext = xWingEncaps()
         hpkeXWingKeys = hpkeXWing.deriveKeyPair(Inputs.hpkeIkm)
         hpkeMlKem1024Keys = hpkeMlKem1024.deriveKeyPair(Inputs.hpkeIkm)
+        hpkeMlKem1024P384Keys = hpkeMlKem1024P384.deriveKeyPair(Inputs.hpkeIkm)
         hpkeX25519Keys = hpkeX25519.deriveKeyPair(Inputs.hpkeIkm)
         hpkeXWingSealed = sealFull(hpkeXWing, hpkeXWingKeys)
         hpkeMlKem1024Sealed = sealFull(hpkeMlKem1024, hpkeMlKem1024Keys)
+        hpkeMlKem1024P384Sealed = sealFull(hpkeMlKem1024P384, hpkeMlKem1024P384Keys)
         hpkeX25519Sealed = sealFull(hpkeX25519, hpkeX25519Keys)
     }
 
@@ -323,10 +328,19 @@ class BouncyCastle {
     fun hpkeMlKem1024DeriveKeyPair(): ByteArray = hpkeMlKem1024.serializePublicKey(hpkeMlKem1024.deriveKeyPair(Inputs.hpkeIkm).public)
 
     @Benchmark
+    fun hpkeMlKem1024P384DeriveKeyPair(): ByteArray = hpkeMlKem1024P384.serializePublicKey(hpkeMlKem1024P384.deriveKeyPair(Inputs.hpkeIkm).public)
+
+    @Benchmark
     fun hpkeMlKem1024Seal(): ByteArray = sealFull(hpkeMlKem1024, hpkeMlKem1024Keys)[0]
 
     @Benchmark
+    fun hpkeMlKem1024P384Seal(): ByteArray = sealFull(hpkeMlKem1024P384, hpkeMlKem1024P384Keys)[0]
+
+    @Benchmark
     fun hpkeMlKem1024Open(): ByteArray = openFull(hpkeMlKem1024, hpkeMlKem1024Keys, hpkeMlKem1024Sealed)
+
+    @Benchmark
+    fun hpkeMlKem1024P384Open(): ByteArray = openFull(hpkeMlKem1024P384, hpkeMlKem1024P384Keys, hpkeMlKem1024P384Sealed)
 
     @Benchmark
     fun hpkeX25519Seal(): ByteArray = sealFull(hpkeX25519, hpkeX25519Keys)[0]

@@ -109,9 +109,15 @@ interface Operations {
 
     fun hpkeMlKem1024DeriveKeyPair(): ByteArray? = null
 
+    fun hpkeMlKem1024P384DeriveKeyPair(): ByteArray? = null
+
     fun hpkeMlKem1024Seal(): ByteArray? = null
 
+    fun hpkeMlKem1024P384Seal(): ByteArray? = null
+
     fun hpkeMlKem1024Open(): ByteArray? = null
+
+    fun hpkeMlKem1024P384Open(): ByteArray? = null
 
     fun hpkeX25519Seal(): ByteArray? = null
 

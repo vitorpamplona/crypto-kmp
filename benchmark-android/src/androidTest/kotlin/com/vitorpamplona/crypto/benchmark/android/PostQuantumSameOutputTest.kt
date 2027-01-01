@@ -65,6 +65,7 @@ class PostQuantumSameOutputTest {
         assertContentEquals(kmp.xWingKeyGen(), bc.xWingKeyGen())
         assertContentEquals(kmp.hpkeXWingDeriveKeyPair(), bc.hpkeXWingDeriveKeyPair())
         assertContentEquals(kmp.hpkeMlKem1024DeriveKeyPair(), bc.hpkeMlKem1024DeriveKeyPair())
+        assertContentEquals(kmp.hpkeMlKem1024P384DeriveKeyPair(), bc.hpkeMlKem1024P384DeriveKeyPair())
     }
 
     @Test
@@ -108,6 +109,10 @@ class PostQuantumSameOutputTest {
         assertContentEquals(Inputs.hpkeMessage, bc.hpkeMlKem1024Open())
         val bcMlKem = bc.seal(bc.hpkeMlKem1024, bc.hpkeMlKem1024Keys)
         assertContentEquals(Inputs.hpkeMessage, kmp.hpkeMlKem1024.open(bcMlKem[1], kmp.hpkeMlKem1024Keys.first, Inputs.hpkeInfo, Inputs.aad, bcMlKem[0]))
+        assertContentEquals(Inputs.hpkeMessage, kmp.hpkeMlKem1024P384Open())
+        assertContentEquals(Inputs.hpkeMessage, bc.hpkeMlKem1024P384Open())
+        val bcHybrid = bc.seal(bc.hpkeMlKem1024P384, bc.hpkeMlKem1024P384Keys)
+        assertContentEquals(Inputs.hpkeMessage, kmp.hpkeMlKem1024P384.open(bcHybrid[1], kmp.hpkeMlKem1024P384Keys.first, Inputs.hpkeInfo, Inputs.aad, bcHybrid[0]))
         assertContentEquals(Inputs.hpkeMessage, bc.hpkeX25519Open())
         jca.hpkeXWingOpen()?.let { assertContentEquals(Inputs.hpkeMessage, it) }
         jca.hpkeX25519Open()?.let { assertContentEquals(Inputs.hpkeMessage, it) }
