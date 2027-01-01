@@ -32,6 +32,12 @@ kotlin {
         compilerOptions {
             jvmTarget.set(JvmTarget.JVM_17)
         }
+        // Built on JDK 25 for users on Java 17: compile against Java 17's API too (javac's
+        // --release), so a call to an API from a newer JDK fails here, not on their JVM. Not the
+        // tests, which make providers of Java 21's KEM.
+        compilations.named("main") {
+            compileTaskProvider.configure { compilerOptions.freeCompilerArgs.add("-Xjdk-release=17") }
+        }
     }
 
     android {

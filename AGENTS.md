@@ -138,7 +138,10 @@ anything else) can hash, MAC and encrypt without pulling in a Nostr library.
   JDK's. `androidDeviceTest` compiles commonTest (its tree is "test") plus a few Android-only
   checks, and CI's `test-android` job runs it on emulators at API 26 (minSdk) and 34.
 - Code ported from elsewhere keeps its attribution (the AES and GHASH cores are BearSSL's, MIT).
-- JVM target is 17: Quartz targets 17, and a dependency can't need a newer JVM than its user.
+- JVM target is 17: Quartz targets 17, and a dependency can't need a newer JVM than its user. CI,
+  releases and Claude Code's web sessions build and test on JDK 25 (Temurin on Linux, Microsoft's on
+  macOS, JetBrains' in web sessions, as in Quartz). The JVM target's main code compiles with
+  `-Xjdk-release=17`, so a call to an API newer than Java 17 fails the build instead of a consumer's JVM; keep it.
 - Before pushing: `./gradlew spotlessApply`, then
   `./gradlew :crypto:checkKotlinAbi :crypto:jvmTest :crypto:testAndroidHostTest :crypto:linuxX64Test :crypto:jsNodeTest :crypto:wasmJsNodeTest :crypto:compileAppleMainKotlinMetadata :benchmark:jvmTest :benchmark:jsNodeTest`
   (the pre-push hook runs these; `./gradlew installGitHook` installs it). CI also runs the JS and

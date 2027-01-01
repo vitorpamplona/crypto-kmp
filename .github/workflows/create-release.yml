@@ -15,11 +15,14 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
-      - name: Set up JDK 21
+      - name: Set up JDK 25
         uses: actions/setup-java@v6
         with:
-          distribution: 'zulu'
-          java-version: 21
+          # Microsoft's build, as in Quartz and Amethyst, not Temurin: setup-java doesn't find the
+          # Temurin the macOS image ships, so every run would depend on Adoptium's API being up.
+          distribution: 'microsoft'
+          java-version: 25
+          verify-signature: true
 
       - uses: gradle/actions/setup-gradle@v6
 
@@ -39,11 +42,11 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
-      - name: Set up JDK 21
+      - name: Set up JDK 25
         uses: actions/setup-java@v6
         with:
-          distribution: 'zulu'
-          java-version: 21
+          distribution: 'temurin'
+          java-version: 25
 
       - uses: gradle/actions/setup-gradle@v6
 
@@ -85,11 +88,11 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
-      - name: Set up JDK 21
+      - name: Set up JDK 25
         uses: actions/setup-java@v6
         with:
-          distribution: 'zulu'
-          java-version: 21
+          distribution: 'temurin'
+          java-version: 25
 
       - uses: gradle/actions/setup-gradle@v6
 
