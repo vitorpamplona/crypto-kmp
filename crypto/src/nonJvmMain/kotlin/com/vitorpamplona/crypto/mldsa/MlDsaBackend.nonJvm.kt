@@ -23,3 +23,4 @@ package com.vitorpamplona.crypto.mldsa
 // The Kotlin code everywhere but the JVM and Android: CommonCrypto has no C API for it (CryptoKit
 // is Swift-only), and neither Linux nor the web has a platform library to call.
 internal actual val platformMlDsa44: MlDsaBackend? = null
+internal actual val platformMlDsa87: MlDsaBackend? = null

@@ -23,9 +23,15 @@ package com.vitorpamplona.crypto
 import com.vitorpamplona.crypto.curve25519.JcaX25519
 import com.vitorpamplona.crypto.curve25519.X25519
 import com.vitorpamplona.crypto.curve25519.X25519Backend
+import com.vitorpamplona.crypto.hpke.Hpke
+import com.vitorpamplona.crypto.hpke.HpkeAead
+import com.vitorpamplona.crypto.hpke.HpkeKdf
+import com.vitorpamplona.crypto.hpke.HpkeKem
 import com.vitorpamplona.crypto.mldsa.JcaMlDsa44
 import com.vitorpamplona.crypto.mldsa.MlDsa44
 import com.vitorpamplona.crypto.mldsa.MlDsaBackend
+import com.vitorpamplona.crypto.mlkem.JcaMlKem
+import com.vitorpamplona.crypto.mlkem.JcaMlKem1024
 import com.vitorpamplona.crypto.mlkem.JcaMlKem768
 import com.vitorpamplona.crypto.mlkem.MlKem768
 import com.vitorpamplona.crypto.mlkem.MlKemBackend
@@ -490,15 +496,36 @@ class PreparedPlatformKeyTest {
                 // A prepared key's stays until wipe().
                 val dk = MlKem768.DecapsulationKey.fromBytes(pair.decapsulationKey)
                 assertContentEquals(e.sharedSecret, MlKem768.decapsulate(dk, e.ciphertext))
-                val prepared = (mlKem.keys.last() as JcaMlKem768.Decapsulator).key
+                val prepared = (mlKem.keys.last() as JcaMlKem.Decapsulator).key
                 assertFalse(prepared.isDestroyed)
                 dk.wipe()
                 assertTrue(prepared.isDestroyed)
             }
         }
         assertEquals(3, mlKem.keys.size)
-        for (key in mlKem.keys) assertTrue((key as JcaMlKem768.Decapsulator).key.isDestroyed, "ML-KEM key left undestroyed")
+        for (key in mlKem.keys) assertTrue((key as JcaMlKem.Decapsulator).key.isDestroyed, "ML-KEM key left undestroyed")
         assertEquals(1, mlDsa.keys.size)
         assertTrue(((mlDsa.keys.single() as JcaKey).key as PrivateKey).isDestroyed, "ML-DSA key left undestroyed")
+    }
+
+    @Test
+    fun openJdksMlKem1024KeysFromASeedAreDestroyedAfterAByteCall() {
+        val sunJce = Security.getProvider("SunJCE")?.takeIf { it.getService("KEM", "ML-KEM") != null } ?: return
+        val mlKem = RecordingMlKem(assertNotNull(JcaMlKem1024.forProvider(sunJce)))
+        val previous = JcaMlKem1024.selected
+        JcaMlKem1024.selected = mlKem
+        try {
+            // HPKE's private key for ML-KEM-1024 is the seed. MLKEM1024-P384 leaves OpenJDK's alone.
+            for (kem in listOf(HpkeKem.ML_KEM_1024, HpkeKem.MLKEM1024_P384)) {
+                val hpke = Hpke(kem, HpkeKdf.HKDF_SHA256, HpkeAead.AES_256_GCM)
+                val sk = ByteArray(kem.privateKeySize) { (it * 19 + 1).toByte() }
+                val sealed = hpke.seal(hpke.publicKey(sk), ByteArray(3), ByteArray(2), ByteArray(50) { it.toByte() })
+                assertContentEquals(ByteArray(50) { it.toByte() }, hpke.open(sealed.enc, sk, ByteArray(3), ByteArray(2), sealed.ciphertext))
+            }
+        } finally {
+            JcaMlKem1024.selected = previous
+        }
+        assertEquals(1, mlKem.keys.size)
+        for (key in mlKem.keys) assertTrue((key as JcaMlKem.Decapsulator).key.isDestroyed, "ML-KEM key left undestroyed")
     }
 }

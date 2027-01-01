@@ -77,3 +77,6 @@ internal fun MlDsaBackend.verify(
 
 /** JCA's ML-DSA-44 on the JVM and Android where it is present, agrees and is faster; else null. */
 internal expect val platformMlDsa44: MlDsaBackend?
+
+/** JCA's ML-DSA-87 on the same terms as [platformMlDsa44]. */
+internal expect val platformMlDsa87: MlDsaBackend?

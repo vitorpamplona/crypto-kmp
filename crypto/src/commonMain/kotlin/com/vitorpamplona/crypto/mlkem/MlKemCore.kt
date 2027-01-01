@@ -29,6 +29,7 @@ import com.vitorpamplona.crypto.sha3.SHA3_512_RATE
 import com.vitorpamplona.crypto.sha3.Shake
 import com.vitorpamplona.crypto.sha3.sha3
 import com.vitorpamplona.crypto.sha3.sha3256
+import com.vitorpamplona.crypto.useOnce
 import kotlin.concurrent.Volatile
 
 /**
@@ -57,10 +58,13 @@ internal class MlKemCore(
     val decapsulationKeySize: Int = polyVecBytes + encapsulationKeySize + 64
     val ciphertextSize: Int = k * uBytes + dv * N / 8
 
+    /** [platform]'s backend if it should take parsed keys too ([MlKemBackend.takesParsedKeys]). */
+    fun platformForParsedKeys(): MlKemBackend? = platform()?.takeIf { it.takesParsedKeys }
+
     fun generateKeyPair(): MlKemKeyPair = keyPairFromSeed(RandomInstance.bytes(SEED_SIZE))
 
     fun keyPairFromSeed(seed: ByteArray): MlKemKeyPair {
-        val key = secretKeyFromSeed(seed)
+        val key = secretKeyFromSeed(seed, keepMatrix = false)
         try {
             return MlKemKeyPair(key.publicKey.toByteArray(), key.toByteArray(), seed.copyOf())
         } finally {
@@ -68,13 +72,57 @@ internal class MlKemCore(
         }
     }
 
-    /** ML-KEM.KeyGen_internal, keeping A (as A^T) and the decoded key in the result. */
-    fun secretKeyFromSeed(seed: ByteArray): MlKemSecretKey {
+    /** The encapsulation key of [seed] alone, from the [backend] where there is one that takes a seed. */
+    fun encapsulationKeyFromSeed(
+        seed: ByteArray,
+        backend: MlKemBackend? = platform(),
+    ): ByteArray {
+        require(seed.size == SEED_SIZE) { "ML-KEM seed must be 64 bytes" }
+        backend?.encapsulationKeyFromSeed(seed)?.let { return it }
+        val key = secretKeyFromSeed(seed, keepMatrix = false)
+        try {
+            return key.publicKey.toByteArray()
+        } finally {
+            key.wipe()
+        }
+    }
+
+    /**
+     * ML-KEM.Decaps with the decapsulation key of [seed], for one use: a [backend] expands the seed
+     * itself, and the Kotlin code keeps the A of its key generation for the re-encryption.
+     */
+    fun decapsulateFromSeed(
+        seed: ByteArray,
+        ciphertext: ByteArray,
+        backend: MlKemBackend? = platform(),
+    ): ByteArray {
+        require(seed.size == SEED_SIZE) { "ML-KEM seed must be 64 bytes" }
+        requireCiphertextSize(ciphertext)
+        backend?.decapsulationKeyFromSeed(seed).useOnce { backend?.decapsulate(it, ciphertext) }?.let { return it }
+        val key = secretKeyFromSeed(seed, keepMatrix = true)
+        try {
+            return decapsulateKotlin(key, ciphertext, keepMatrix = true)
+        } finally {
+            key.wipe()
+        }
+    }
+
+    /**
+     * ML-KEM.KeyGen_internal, with the decoded key in the result, and A (as A^T) where
+     * [keepMatrix]: a key kept for later calls wants it, unless a platform backend does that work
+     * (the Kotlin code then expands it again only if it ever runs with this key). Without it, A is
+     * one row of k polynomials at a time, not k * k.
+     */
+    fun secretKeyFromSeed(
+        seed: ByteArray,
+        keepMatrix: Boolean = platformForParsedKeys() == null,
+    ): MlKemSecretKey {
         require(seed.size == SEED_SIZE) { "ML-KEM seed must be 64 bytes" }
         val d = seed.copyOfRange(0, 32)
         val s = Array(k) { IntArray(N) }
         val e = IntArray(N)
         val t = IntArray(N)
+        val prf = Shake.shake256()
         val noise = ByteArray(MlKemPoly.NOISE_BYTES)
         var g = ByteArray(0)
         var sigma = ByteArray(0)
@@ -84,9 +132,10 @@ internal class MlKemCore(
             val rho = g.copyOfRange(0, 32)
             sigma = g.copyOfRange(32, 64)
 
-            val a = matrix(rho, transposed = false)
+            val kept = if (keepMatrix) matrix(rho, transposed = false) else null
+            val a = MatrixRows(kept, rho, transposed = false)
             for (i in 0 until k) {
-                MlKemPoly.getNoiseEta2(s[i], sigma, i, noise)
+                MlKemPoly.getNoiseEta2(s[i], sigma, i, prf, noise)
                 MlKemPoly.ntt(s[i])
             }
 
@@ -94,7 +143,7 @@ internal class MlKemCore(
             // independent of their order.
             val ek = ByteArray(encapsulationKeySize)
             for (i in 0 until k) {
-                MlKemPoly.getNoiseEta2(e, sigma, k + i, noise)
+                MlKemPoly.getNoiseEta2(e, sigma, k + i, prf, noise)
                 MlKemPoly.ntt(e)
                 MlKemPoly.vecBaseMulAcc(t, a[i], s)
                 MlKemPoly.toMont(t)
@@ -106,10 +155,8 @@ internal class MlKemCore(
 
             // The key holds what decoding its bytes would give: t-hat and s-hat are read back
             // from their encodings, so this key and a parsed one compute with the same values.
-            // A^T[i][j] = A[j][i]: the same polynomials, read the other way. Where a platform
-            // backend is in use it does the work, so A^T (k * k KiB) is not kept: the Kotlin code
-            // expands it again only if it ever runs with this key.
-            val at = if (platform() != null) null else Array(k) { i -> Array(k) { j -> a[j][i] } }
+            // A^T[i][j] = A[j][i]: the same polynomials, read the other way.
+            val at = kept?.let { Array(k) { i -> Array(k) { j -> it[j][i] } } }
             val publicKey = MlKemPublicKey(this, ek, decodeVector(ek), at, sha3256(ek), valid = true)
             val sBytes = ByteArray(polyVecBytes)
             try {
@@ -122,6 +169,7 @@ internal class MlKemCore(
             for (p in s) p.fill(0)
             e.fill(0)
             t.fill(0)
+            prf.reset()
             noise.fill(0)
             sigma.fill(0)
             d.fill(0)
@@ -166,15 +214,18 @@ internal class MlKemCore(
     fun encapsulate(
         encapsulationKey: ByteArray,
         randomness: ByteArray,
+        backend: MlKemBackend? = platform(),
     ): MlKemEncapsulation {
         require(randomness.size == ENCAPSULATION_RANDOMNESS_SIZE) { "ML-KEM randomness must be 32 bytes" }
         // A backend that runs §7.2 itself takes the bytes unchecked, and refuses an invalid key:
         // publicKey then throws, as it does for a key of the wrong size.
-        platform()?.takeIf { it.checksKeys }?.let { backend ->
+        if (backend != null && backend.checksKeys) {
             if (encapsulationKey.size == encapsulationKeySize) backend.encapsulate(encapsulationKey, randomness)?.let { return it }
-            return encapsulateKotlin(publicKey(encapsulationKey), randomness)
+            return encapsulateKotlin(publicKey(encapsulationKey), randomness, keepMatrix = false)
         }
-        return encapsulate(publicKey(encapsulationKey), randomness)
+        val key = publicKey(encapsulationKey)
+        backend?.encapsulate(encapsulationKey, randomness)?.let { return it }
+        return encapsulateKotlin(key, randomness, keepMatrix = false)
     }
 
     fun encapsulate(encapsulationKey: MlKemPublicKey): MlKemEncapsulation {
@@ -192,23 +243,27 @@ internal class MlKemCore(
     ): MlKemEncapsulation {
         require(randomness.size == ENCAPSULATION_RANDOMNESS_SIZE) { "ML-KEM randomness must be 32 bytes" }
         require(encapsulationKey.valid) { "invalid $name encapsulation key" }
-        platform()?.let { backend ->
+        platformForParsedKeys()?.let { backend ->
             val handle = encapsulationKey.platform.get(backend) { backend.encapsulationKey(encapsulationKey.encoded) }
             if (handle != null) backend.encapsulate(handle, randomness)?.let { return it }
         }
-        return encapsulateKotlin(encapsulationKey, randomness)
+        return encapsulateKotlin(encapsulationKey, randomness, keepMatrix = true)
     }
 
-    /** Encaps_internal on the Kotlin code, for a valid key and a 32-byte [randomness]. */
+    /**
+     * Encaps_internal on the Kotlin code, for a valid key and a 32-byte [randomness]. A key made for
+     * this call alone is used without [keepMatrix], so its A^T never exists as a whole.
+     */
     private fun encapsulateKotlin(
         encapsulationKey: MlKemPublicKey,
         randomness: ByteArray,
+        keepMatrix: Boolean,
     ): MlKemEncapsulation {
         // (K, r) = G(m || H(ek)), hashed in pieces: no copy of m to wipe.
         val g = sha3(SHA3_512_RATE, 64, randomness, encapsulationKey.hash)
         val r = g.copyOfRange(32, 64)
         try {
-            val ct = encrypt(encapsulationKey.tHat, encapsulationKey.aT, randomness, r)
+            val ct = encrypt(encapsulationKey, randomness, r, Array(k) { IntArray(N) }, keepMatrix)
             return MlKemEncapsulation(g.copyOfRange(0, 32), ct)
         } finally {
             r.fill(0)
@@ -229,7 +284,7 @@ internal class MlKemCore(
         }
         val key = secretKey(decapsulationKey)
         try {
-            return decapsulateKotlin(key, ciphertext)
+            return decapsulateKotlin(key, ciphertext, keepMatrix = false)
         } finally {
             key.wipe()
         }
@@ -241,7 +296,7 @@ internal class MlKemCore(
     ): ByteArray {
         requireCiphertextSize(ciphertext)
         decapsulationKey.liveS()
-        platform()?.let { backend ->
+        platformForParsedKeys()?.let { backend ->
             val handle =
                 decapsulationKey.platform.get(backend) {
                     val encoded = decapsulationKey.toByteArray()
@@ -253,19 +308,22 @@ internal class MlKemCore(
                 }
             if (handle != null) backend.decapsulate(handle, ciphertext)?.let { return it }
         }
-        return decapsulateKotlin(decapsulationKey, ciphertext)
+        return decapsulateKotlin(decapsulationKey, ciphertext, keepMatrix = true)
     }
 
     private fun requireCiphertextSize(ciphertext: ByteArray) = require(ciphertext.size == ciphertextSize) { "$name ciphertext must be $ciphertextSize bytes" }
 
-    /** Decaps_internal on the Kotlin code, for a [ciphertext] of the right length. */
+    /** Decaps_internal on the Kotlin code, for a [ciphertext] of the right length; [keepMatrix] as in [encapsulateKotlin]. */
     private fun decapsulateKotlin(
         dk: MlKemSecretKey,
         ciphertext: ByteArray,
+        keepMatrix: Boolean,
     ): ByteArray {
         val ek = dk.publicKey
         val s = dk.liveS()
-        val m = decrypt(s, ciphertext)
+        // k polynomials for decrypt's u, which encrypt then uses again.
+        val work = Array(k) { IntArray(N) }
+        val m = decrypt(s, ciphertext, work)
         var g = ByteArray(0)
         var r = ByteArray(0)
         var rejected = ByteArray(0)
@@ -282,7 +340,7 @@ internal class MlKemCore(
                 j.reset()
             }
             // c' reveals m' for a tampered c, so it is wiped like m'.
-            again = encrypt(ek.tHat, ek.aT, m, r)
+            again = encrypt(ek, m, r, work, keepMatrix)
 
             // Constant-time compare and select: key if the ciphertexts match, else rejected.
             var diff = 0
@@ -338,41 +396,81 @@ internal class MlKemCore(
     }
 
     /** A^T expanded from the rho at the end of [encapsulationKey]. */
-    fun expandAT(encapsulationKey: ByteArray): Array<Array<IntArray>> = matrix(encapsulationKey.copyOfRange(polyVecBytes, polyVecBytes + 32), transposed = true)
+    fun expandAT(encapsulationKey: ByteArray): Array<Array<IntArray>> = matrix(rho(encapsulationKey), transposed = true)
 
-    /** A[i][j] = SampleNTT(rho || j || i); transposed swaps the two index bytes. One buffer for all k * k. */
+    /** The seed of A at the end of [encapsulationKey]. */
+    fun rho(encapsulationKey: ByteArray): ByteArray = encapsulationKey.copyOfRange(polyVecBytes, polyVecBytes + 32)
+
+    /** All of A or A^T from [rho], for a key that keeps it. */
     private fun matrix(
         rho: ByteArray,
         transposed: Boolean,
     ): Array<Array<IntArray>> {
-        val buf = ByteArray(MlKemPoly.XOF_BLOCK_BYTES)
-        return Array(k) { i ->
-            Array(k) { j ->
-                IntArray(N).also { if (transposed) MlKemPoly.sampleNtt(it, rho, i, j, buf) else MlKemPoly.sampleNtt(it, rho, j, i, buf) }
-            }
+        val sampler = MatrixSampler(rho, transposed)
+        return Array(k) { i -> Array(k) { IntArray(N) }.also { sampler.sample(it, i) } }
+    }
+
+    /**
+     * Samples the rows of A, whose [i][j] is SampleNTT(rho || j || i), or of A^T (the two index
+     * bytes swapped), on one SHAKE128 and block buffer. Public data.
+     */
+    private inner class MatrixSampler(
+        private val rho: ByteArray,
+        private val transposed: Boolean,
+    ) {
+        private val xof = Shake.shake128()
+        private val buf = ByteArray(MlKemPoly.XOF_BLOCK_BYTES)
+
+        fun sample(
+            row: Array<IntArray>,
+            i: Int,
+        ) {
+            for (j in 0 until k) MlKemPoly.sampleNtt(row[j], rho, if (transposed) i else j, if (transposed) j else i, xof, buf)
         }
     }
 
     /**
-     * K-PKE.Encrypt with ek's t-hat and A^T already decoded and expanded. Each row of u is
+     * The rows of A or A^T, read in order: from [kept] where a key holds the matrix, else each
+     * sampled from [rho] into the same k polynomials, so a row is good until the next one is read.
+     */
+    private inner class MatrixRows(
+        private val kept: Array<Array<IntArray>>?,
+        rho: ByteArray,
+        transposed: Boolean,
+    ) {
+        private val sampler = if (kept == null) MatrixSampler(rho, transposed) else null
+        private val row = if (kept == null) Array(k) { IntArray(N) } else emptyArray()
+
+        operator fun get(i: Int): Array<IntArray> {
+            if (kept != null) return kept[i]
+            sampler?.sample(row, i)
+            return row
+        }
+    }
+
+    /**
+     * K-PKE.Encrypt with ek's t-hat already decoded and its A^T either kept in [ek] or sampled a
+     * row at a time. [sp] is k polynomials to work in, whose contents don't matter. Each row of u is
      * finished and compressed before the next, so one polynomial holds it, and one more holds
-     * each noise term and then the message where it is added: k + 2 polynomials and one PRF buffer
-     * for the whole call: on Node.js each array over 64 bytes costs 1-2 µs to allocate in a loop
+     * each noise term and then the message where it is added: k + 2 polynomials and one PRF and its
+     * buffer for the whole call: on Node.js each array over 64 bytes costs 1-2 µs to allocate in a loop
      * of them.
      */
     private fun encrypt(
-        t: Array<IntArray>,
-        at: Array<Array<IntArray>>,
+        ek: MlKemPublicKey,
         m: ByteArray,
         coins: ByteArray,
+        sp: Array<IntArray>,
+        keepMatrix: Boolean,
     ): ByteArray {
-        val sp = Array(k) { IntArray(N) }
+        val at = MatrixRows(if (keepMatrix) ek.aT else null, ek.rho, transposed = true)
         val acc = IntArray(N)
         val e = IntArray(N)
+        val prf = Shake.shake256()
         val noise = ByteArray(MlKemPoly.NOISE_BYTES)
         try {
             for (i in 0 until k) {
-                MlKemPoly.getNoiseEta2(sp[i], coins, i, noise)
+                MlKemPoly.getNoiseEta2(sp[i], coins, i, prf, noise)
                 MlKemPoly.ntt(sp[i])
             }
 
@@ -381,16 +479,16 @@ internal class MlKemCore(
             for (i in 0 until k) {
                 MlKemPoly.vecBaseMulAcc(acc, at[i], sp)
                 MlKemPoly.invNttToMont(acc)
-                MlKemPoly.getNoiseEta2(e, coins, k + i, noise)
+                MlKemPoly.getNoiseEta2(e, coins, k + i, prf, noise)
                 MlKemPoly.add(acc, e)
                 MlKemPoly.reduce(acc)
                 if (du == 10) MlKemPoly.compress10(ct, i * uBytes, acc) else MlKemPoly.compress11(ct, i * uBytes, acc)
             }
 
             // v = NTT^-1(t * r) + e2 + Decompress_1(m)
-            MlKemPoly.vecBaseMulAcc(acc, t, sp)
+            MlKemPoly.vecBaseMulAcc(acc, ek.tHat, sp)
             MlKemPoly.invNttToMont(acc)
-            MlKemPoly.getNoiseEta2(e, coins, 2 * k, noise)
+            MlKemPoly.getNoiseEta2(e, coins, 2 * k, prf, noise)
             MlKemPoly.add(acc, e)
             MlKemPoly.fromMsg(e, m)
             MlKemPoly.add(acc, e)
@@ -401,25 +499,26 @@ internal class MlKemCore(
             for (p in sp) p.fill(0)
             acc.fill(0)
             e.fill(0)
+            prf.reset()
             noise.fill(0)
         }
     }
 
     /**
-     * K-PKE.Decrypt(dk_PKE, c) with dk_PKE's s-hat already decoded. u[0], public like all of u,
-     * holds v once the product is taken: k + 1 polynomials, not k + 2. The product goes through
+     * K-PKE.Decrypt(dk_PKE, c) with dk_PKE's s-hat already decoded. [u] is k polynomials to work
+     * in, all public when this returns; u[0], public like all of u, holds v once the product is taken: k + 1 polynomials, not k + 2. The product goes through
      * [MlKemPoly.vecBaseMulAcc] rather than a row at a time: a second caller of its inner
      * multiply-add made Binaryen keep that out of line, and ML-KEM 10-30% slower on Wasm.
      */
     private fun decrypt(
         s: Array<IntArray>,
         ct: ByteArray,
+        u: Array<IntArray>,
     ): ByteArray {
-        val u =
-            Array(k) {
-                IntArray(N).also { p -> if (du == 10) MlKemPoly.decompress10(p, ct, it * uBytes) else MlKemPoly.decompress11(p, ct, it * uBytes) }
-            }
-        for (i in 0 until k) MlKemPoly.ntt(u[i])
+        for (i in 0 until k) {
+            if (du == 10) MlKemPoly.decompress10(u[i], ct, i * uBytes) else MlKemPoly.decompress11(u[i], ct, i * uBytes)
+            MlKemPoly.ntt(u[i])
+        }
         val mp = IntArray(N)
         MlKemPoly.vecBaseMulAcc(mp, s, u)
         MlKemPoly.invNttToMont(mp)
@@ -464,6 +563,10 @@ internal class MlKemPublicKey(
     /** A^T, expanded from rho on the Kotlin code's first use (a platform backend needs none). */
     val aT: Array<Array<IntArray>>
         get() = aTOrNull ?: core.expandAT(encoded).also { aTOrNull = it }
+
+    /** The seed A^T expands from, a copy. */
+    val rho: ByteArray
+        get() = core.rho(encoded)
 
     /** H(ek), hashed on first use. */
     val hash: ByteArray

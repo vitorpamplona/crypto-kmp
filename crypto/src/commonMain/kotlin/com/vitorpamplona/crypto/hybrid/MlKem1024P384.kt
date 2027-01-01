@@ -22,6 +22,7 @@ package com.vitorpamplona.crypto.hybrid
 
 import com.vitorpamplona.crypto.ec.P384
 import com.vitorpamplona.crypto.mlkem.MlKem1024
+import com.vitorpamplona.crypto.mlkem.MlKemEncapsulation
 import com.vitorpamplona.crypto.random.RandomInstance
 import com.vitorpamplona.crypto.sha3.SHA3_256_RATE
 import com.vitorpamplona.crypto.sha3.Shake
@@ -41,7 +42,7 @@ import com.vitorpamplona.crypto.sha3.sha3
  *
  * To use one key many times, parse or expand it once: [PublicKey.fromBytes] and
  * [PrivateKey.fromBytes], whose [encapsulate] and [decapsulate] overloads skip that work on
- * every call. The byte-array calls make one and run the same code.
+ * every call. The byte-array calls give the same bytes, and keep nothing expanded.
  */
 public object MlKem1024P384 {
     public const val PRIVATE_KEY_SIZE: Int = 32
@@ -55,6 +56,14 @@ public object MlKem1024P384 {
 
     private val LABEL = "MLKEM1024-P384".encodeToByteArray()
 
+    /**
+     * The platform's ML-KEM-1024 for the byte-array calls, if it also takes parsed keys: not
+     * OpenJDK's. That one gains 25 µs on its own, out of the millisecond a hybrid call takes, but
+     * beside P-384 it lost them again, and its AVX-512 code slowed P-384's by a tenth (x86-64,
+     * OpenJDK 21; BENCHMARKS.md, "HPKE with MLKEM1024-P384").
+     */
+    private fun mlKemBackend() = MlKem1024.core.platformForParsedKeys()
+
     /** A new key pair: 32 random bytes and the public key they expand to. */
     public fun generateKeyPair(): MlKem1024P384KeyPair {
         val sk = RandomInstance.bytes(PRIVATE_KEY_SIZE)
@@ -62,7 +71,7 @@ public object MlKem1024P384 {
     }
 
     /** The 1,665-byte public key of [privateKey]. */
-    public fun publicKey(privateKey: ByteArray): ByteArray = PrivateKey.fromBytes(privateKey).use { it.publicKey.toByteArray() }
+    public fun publicKey(privateKey: ByteArray): ByteArray = expand(privateKey) { seed, skP -> MlKem1024.core.encapsulationKeyFromSeed(seed, mlKemBackend()) + P384.publicFromPrivate(skP) }
 
     /**
      * True when [publicKey] is 1,665 bytes, its ML-KEM half passes the FIPS 203 modulus check and
@@ -89,7 +98,7 @@ public object MlKem1024P384 {
         }
 
     /** Encapsulates a fresh shared secret to [publicKey]. */
-    public fun encapsulate(publicKey: ByteArray): MlKem1024P384Encapsulation = encapsulate(PublicKey.fromBytes(publicKey))
+    public fun encapsulate(publicKey: ByteArray): MlKem1024P384Encapsulation = withRandomness { encapsulate(publicKey, it) }
 
     /**
      * Encapsulation with the given 80-byte [randomness] (32 bytes for ML-KEM, then the 48-byte
@@ -101,15 +110,20 @@ public object MlKem1024P384 {
         publicKey: ByteArray,
         randomness: ByteArray,
     ): MlKem1024P384Encapsulation {
-        require(randomness.size == ENCAPSULATION_RANDOMNESS_SIZE) { "MLKEM1024-P384 randomness must be 80 bytes" }
-        return encapsulate(PublicKey.fromBytes(publicKey), randomness)
+        require(publicKey.size == PUBLIC_KEY_SIZE) { "MLKEM1024-P384 public key must be 1665 bytes" }
+        // P384.dh checks the point and ML-KEM's byte-array encapsulation its key.
+        val pkM = publicKey.copyOfRange(0, MlKem1024.ENCAPSULATION_KEY_SIZE)
+        return encapsulate(publicKey.copyOfRange(MlKem1024.ENCAPSULATION_KEY_SIZE, PUBLIC_KEY_SIZE), randomness) { MlKem1024.core.encapsulate(pkM, it, mlKemBackend()) }
     }
 
     /** Encapsulates a fresh shared secret to a parsed [publicKey]. */
-    public fun encapsulate(publicKey: PublicKey): MlKem1024P384Encapsulation {
+    public fun encapsulate(publicKey: PublicKey): MlKem1024P384Encapsulation = withRandomness { encapsulate(publicKey, it) }
+
+    /** [block] with fresh encapsulation randomness, wiped afterwards. */
+    private inline fun withRandomness(block: (ByteArray) -> MlKem1024P384Encapsulation): MlKem1024P384Encapsulation {
         val eseed = RandomInstance.bytes(ENCAPSULATION_RANDOMNESS_SIZE)
         try {
-            return encapsulate(publicKey, eseed)
+            return block(eseed)
         } finally {
             eseed.fill(0)
         }
@@ -122,6 +136,13 @@ public object MlKem1024P384 {
     public fun encapsulate(
         publicKey: PublicKey,
         randomness: ByteArray,
+    ): MlKem1024P384Encapsulation = encapsulate(publicKey.p384, randomness) { MlKem1024.encapsulate(publicKey.mlKem, it) }
+
+    /** Encapsulation to the P-384 half [pkP] and the ML-KEM half that [encapsulateMlKem], given its m, encapsulates to. */
+    private inline fun encapsulate(
+        pkP: ByteArray,
+        randomness: ByteArray,
+        encapsulateMlKem: (ByteArray) -> MlKemEncapsulation,
     ): MlKem1024P384Encapsulation {
         require(randomness.size == ENCAPSULATION_RANDOMNESS_SIZE) { "MLKEM1024-P384 randomness must be 80 bytes" }
         val m = randomness.copyOfRange(0, 32)
@@ -130,10 +151,10 @@ public object MlKem1024P384 {
         var ssP = ByteArray(0)
         try {
             val ctP = P384.publicFromPrivate(ekP)
-            ssP = P384.dh(ekP, publicKey.p384)
-            val mlkem = MlKem1024.encapsulate(publicKey.mlKem, m)
+            ssP = P384.dh(ekP, pkP)
+            val mlkem = encapsulateMlKem(m)
             ssM = mlkem.sharedSecret
-            return MlKem1024P384Encapsulation(combiner(ssM, ssP, ctP, publicKey.p384), mlkem.ciphertext + ctP)
+            return MlKem1024P384Encapsulation(combiner(ssM, ssP, ctP, pkP), mlkem.ciphertext + ctP)
         } finally {
             m.fill(0)
             ekP.fill(0)
@@ -148,7 +169,9 @@ public object MlKem1024P384 {
         ciphertext: ByteArray,
     ): ByteArray {
         require(ciphertext.size == CIPHERTEXT_SIZE) { "MLKEM1024-P384 ciphertext must be 1665 bytes" }
-        return PrivateKey.fromBytes(privateKey).use { decapsulate(it, ciphertext) }
+        return expand(privateKey) { seed, skP ->
+            decapsulate(ciphertext, skP, P384.publicFromPrivate(skP)) { MlKem1024.core.decapsulateFromSeed(seed, it, mlKemBackend()) }
+        }
     }
 
     /**
@@ -161,15 +184,24 @@ public object MlKem1024P384 {
         ciphertext: ByteArray,
     ): ByteArray {
         require(ciphertext.size == CIPHERTEXT_SIZE) { "MLKEM1024-P384 ciphertext must be 1665 bytes" }
-        val skP = privateKey.liveP384()
+        return decapsulate(ciphertext, privateKey.liveP384(), privateKey.publicKey.p384) { MlKem1024.decapsulate(privateKey.mlKem, it) }
+    }
+
+    /** Decapsulation with the P-384 key pair [skP], [pkP] and the ML-KEM key that [decapsulateMlKem] holds. */
+    private inline fun decapsulate(
+        ciphertext: ByteArray,
+        skP: ByteArray,
+        pkP: ByteArray,
+        decapsulateMlKem: (ByteArray) -> ByteArray,
+    ): ByteArray {
         var ssM = ByteArray(0)
         var ssP = ByteArray(0)
         try {
             val ctM = ciphertext.copyOfRange(0, MlKem1024.CIPHERTEXT_SIZE)
             val ctP = ciphertext.copyOfRange(MlKem1024.CIPHERTEXT_SIZE, CIPHERTEXT_SIZE)
             ssP = P384.dh(skP, ctP)
-            ssM = MlKem1024.decapsulate(privateKey.mlKem, ctM)
-            return combiner(ssM, ssP, ctP, privateKey.publicKey.p384)
+            ssM = decapsulateMlKem(ctM)
+            return combiner(ssM, ssP, ctP, pkP)
         } finally {
             ssM.fill(0)
             ssP.fill(0)
@@ -262,26 +294,32 @@ public object MlKem1024P384 {
              * for any other length, and for a seed whose scalar is outside [1, n-1], as the draft
              * does: about one in 2^194.
              */
-            public fun fromBytes(privateKey: ByteArray): PrivateKey {
-                require(privateKey.size == PRIVATE_KEY_SIZE) { "MLKEM1024-P384 private key must be 32 bytes" }
-                // The sponge held sk, so it is wiped.
-                val shake = Shake.shake256()
-                val seed = ByteArray(MlKem1024.SEED_SIZE)
-                val skP = ByteArray(P384.PRIVATE_KEY_LENGTH)
-                try {
-                    shake.update(privateKey).squeeze(seed)
-                    shake.squeeze(skP)
+            public fun fromBytes(privateKey: ByteArray): PrivateKey =
+                expand(privateKey) { seed, skP ->
                     val pkP = P384.publicFromPrivate(skP)
                     val mlkem = MlKem1024.decapsulationKeyFromSeed(seed)
-                    return PrivateKey(privateKey.copyOf(), mlkem, skP, PublicKey(mlkem.encapsulationKey, pkP))
-                } catch (e: Throwable) {
-                    skP.fill(0)
-                    throw e
-                } finally {
-                    shake.reset()
-                    seed.fill(0)
+                    PrivateKey(privateKey.copyOf(), mlkem, skP.copyOf(), PublicKey(mlkem.encapsulationKey, pkP))
                 }
-            }
+        }
+    }
+
+    /** [block] with SHAKE256([privateKey], 112) = ML-KEM seed || P-384 scalar; both, and the sponge, are wiped afterwards. */
+    private inline fun <T> expand(
+        privateKey: ByteArray,
+        block: (seed: ByteArray, skP: ByteArray) -> T,
+    ): T {
+        require(privateKey.size == PRIVATE_KEY_SIZE) { "MLKEM1024-P384 private key must be 32 bytes" }
+        val shake = Shake.shake256()
+        val seed = ByteArray(MlKem1024.SEED_SIZE)
+        val skP = ByteArray(P384.PRIVATE_KEY_LENGTH)
+        try {
+            shake.update(privateKey).squeeze(seed)
+            shake.squeeze(skP)
+            return block(seed, skP)
+        } finally {
+            shake.reset()
+            seed.fill(0)
+            skP.fill(0)
         }
     }
 

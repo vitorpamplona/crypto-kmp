@@ -25,8 +25,10 @@ import com.vitorpamplona.crypto.chacha.JcaChaCha20Poly1305
 import com.vitorpamplona.crypto.chacha.platformChaCha20Poly1305
 import com.vitorpamplona.crypto.curve25519.JcaX25519
 import com.vitorpamplona.crypto.curve25519.platformX25519
-import com.vitorpamplona.crypto.mldsa.JcaMlDsa44
+import com.vitorpamplona.crypto.mldsa.JcaMlDsa
 import com.vitorpamplona.crypto.mldsa.platformMlDsa44
+import com.vitorpamplona.crypto.mldsa.platformMlDsa87
+import com.vitorpamplona.crypto.mlkem.platformMlKem1024
 import com.vitorpamplona.crypto.mlkem.platformMlKem768
 import java.security.Security
 import javax.crypto.Cipher
@@ -81,12 +83,12 @@ class AndroidProvidersTest {
     @Test
     fun mlDsaVerifiesOnAndroidOpenSslWhereItHasIt() {
         // Conscrypt takes only seed-form ML-DSA private keys and draws its own rnd, so it can
-        // verify for MlDsa44 but not sign.
+        // verify but not sign.
         if (Security.getProvider("AndroidOpenSSL")?.getService("Signature", "ML-DSA") != null) {
-            val backend = assertIs<JcaMlDsa44>(platformMlDsa44)
-            assertTrue("verify" in backend.operations)
+            for (backend in listOf(platformMlDsa44, platformMlDsa87)) assertTrue("verify" in assertIs<JcaMlDsa>(backend).operations)
         } else {
             assertNull(platformMlDsa44)
+            assertNull(platformMlDsa87)
         }
     }
 
@@ -101,6 +103,9 @@ class AndroidProvidersTest {
             } catch (e: ClassNotFoundException) {
                 false
             }
-        if (!hasKem) assertNull(platformMlKem768)
+        if (!hasKem) {
+            assertNull(platformMlKem768)
+            assertNull(platformMlKem1024)
+        }
     }
 }

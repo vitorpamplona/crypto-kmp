@@ -37,8 +37,10 @@ package com.vitorpamplona.crypto.mlkem
  * To use one key many times, parse it once: [EncapsulationKey.fromBytes] and
  * [DecapsulationKey.fromBytes] (or [decapsulationKeyFromSeed]) run those key checks, decode the
  * key and expand its matrix A once, and the [encapsulate] and [decapsulate] overloads that take
- * them skip that work on every call. The byte-array calls parse a key and run the same code.
- * Every target runs the Kotlin code.
+ * them skip that work on every call. Where the platform has a faster ML-KEM (OpenJDK from Java
+ * 21, an Android provider), the byte-array calls hand it the bytes; with a parsed key the Kotlin
+ * code is as fast as OpenJDK's and allocates less, so it runs there, as it does on every other
+ * target. The bytes are the same.
  */
 public object MlKem1024 {
     public const val ENCAPSULATION_KEY_SIZE: Int = 1568
@@ -48,7 +50,7 @@ public object MlKem1024 {
     public const val SEED_SIZE: Int = 64
     public const val ENCAPSULATION_RANDOMNESS_SIZE: Int = 32
 
-    private val core = MlKemCore("ML-KEM-1024", k = 4, du = 11, dv = 5) { null }
+    internal val core = MlKemCore("ML-KEM-1024", k = 4, du = 11, dv = 5) { platformMlKem1024 }
 
     /** A new key pair from fresh randomness. */
     public fun generateKeyPair(): MlKemKeyPair = core.generateKeyPair()
@@ -124,7 +126,9 @@ public object MlKem1024 {
      * A parsed ML-KEM-1024 encapsulation key: the 1,568-byte encoding with t-hat decoded, and
      * the matrix A^T and H(ek) made on the first [encapsulate] that needs them, so later calls
      * skip them. It holds 20 polynomials of 256
-     * `Int`s (20 KiB) beside its encoding once expanded. Public data: share it
+     * `Int`s (20 KiB) beside its encoding once expanded. Where a platform's ML-KEM is in use for
+     * parsed keys (an Android provider), it keeps that provider's key object instead, made on the
+     * first call. Public data: share it
      * between threads freely.
      * Make one with [fromBytes] (which runs FIPS 203 §7.2's check), or take a
      * [DecapsulationKey]'s.
@@ -170,9 +174,11 @@ public object MlKem1024 {
      * its [encapsulationKey] parsed as [EncapsulationKey] is (t-hat, A^T, H(ek)), with the
      * FIPS 203 §7.3 hash check run once, at [fromBytes]. Each [decapsulate] then skips the
      * hash, the decoding and A's expansion. It holds 24 polynomials of 256 `Int`s (about
-     * 24 KiB) and the 1,568-byte ek.
+     * 24 KiB) and the 1,568-byte ek, and, where a platform's ML-KEM is in use for
+     * parsed keys (an Android provider), that provider's key object, made on the first [decapsulate].
      *
-     * It holds secrets: [wipe] (or [close], for `use { }`) zeroes s-hat and z, after which
+     * It holds secrets: [wipe] (or [close], for `use { }`) zeroes s-hat and z and drops (and,
+     * where the provider can, destroys) the provider's key object, after which
      * [decapsulate] and [toByteArray] throw [IllegalStateException]. Decapsulations may run on
      * several threads at once; [wipe] must not race them. Two keys are equal only when they are
      * the same object: comparing secrets is left to the caller, in constant time.
